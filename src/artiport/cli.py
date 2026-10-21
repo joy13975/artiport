@@ -1,0 +1,295 @@
+import argparse
+import getpass
+import io
+import json
+import os
+import stat
+import subprocess
+import sys
+import uuid
+import zipfile
+from pathlib import Path
+
+import httpx
+import uvicorn
+
+from artiport.auth import Auth
+from artiport.config import Settings, validate_origin
+from artiport.store import Problem, Store
+
+
+def pack(directory):
+    directory = directory.resolve(strict=True)
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(directory.rglob("*")):
+            if path.is_symlink():
+                raise ValueError(f"Symlinks are not allowed in published packages: {path}")
+            if path.is_file():
+                relative = path.relative_to(directory)
+                if any(part.startswith(".") for part in relative.parts):
+                    raise ValueError(
+                        f"Hidden files must be removed from the publish directory: {path}"
+                    )
+                archive.write(path, relative.as_posix())
+    return output.getvalue()
+
+
+def parser():
+    root = argparse.ArgumentParser(
+        description="Artiport: publish static artifacts from any harness"
+    )
+    connection = root.add_mutually_exclusive_group()
+    connection.add_argument("--url")
+    connection.add_argument("--session", type=Path, help="Private credentials for this task")
+    sub = root.add_subparsers(dest="command", required=True)
+    setup = sub.add_parser("setup", help="Install and verify a local Compose deployment")
+    setup.add_argument("--directory", type=Path, default=Path.cwd())
+    setup.add_argument(
+        "--skill-dir",
+        type=Path,
+        action="append",
+        help="Harness skills directory; repeat for more harnesses (default: ~/.agents/skills)",
+    )
+    connect = sub.add_parser(
+        "connect", help="Create a new task session using operator configuration"
+    )
+    connect.add_argument("--name", required=True, help="Short task label; a unique suffix is added")
+    serve = sub.add_parser("serve")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8765)
+    renderer = sub.add_parser("renderer")
+    renderer.add_argument("--host", default="127.0.0.1")
+    renderer.add_argument("--port", type=int, default=8767)
+    admin = sub.add_parser("admin")
+    commands = admin.add_subparsers(dest="action", required=True)
+    initialize = commands.add_parser("init")
+    password = initialize.add_mutually_exclusive_group()
+    password.add_argument("--password-file", type=Path)
+    password.add_argument("--password-stdin", action="store_true")
+    token = commands.add_parser("token")
+    token.add_argument("owner")
+    token.add_argument("--scope", choices=["read", "write"], default="write")
+    commands.add_parser("gc")
+    listing = sub.add_parser("list")
+    listing.add_argument("--query", default="")
+    listing.add_argument("--state", choices=["active", "dormant", "archived"])
+    listing.add_argument("--offset", type=int, default=0)
+    listing.add_argument("--limit", type=int, default=100)
+    for name in ("inspect", "lineage", "revive", "archive", "delete"):
+        command = sub.add_parser(name)
+        command.add_argument("artifact")
+        if name == "delete":
+            command.add_argument(
+                "--yes",
+                action="store_true",
+                required=True,
+                help="Confirm permanent deletion of all revisions",
+            )
+    publish = sub.add_parser("publish")
+    publish.add_argument("directory", type=Path)
+    publish.add_argument("--title", required=True)
+    publish.add_argument("--description", default="")
+    publish.add_argument("--project", default="")
+    publish.add_argument("--entry", default="index.html")
+    publish.add_argument("--artifact")
+    publish.add_argument("--expected", type=int)
+    publish.add_argument("--request-id", default=None, help="Reuse this ID when retrying a publish")
+    copy = sub.add_parser("copy")
+    copy.add_argument("artifact", help="source ID, optionally followed by @revision")
+    copy.add_argument("--title")
+    download = sub.add_parser("download")
+    download.add_argument("artifact")
+    download.add_argument("--output", type=Path, required=True)
+    return root
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        if args.command == "setup":
+            from artiport.setup import install
+
+            result = install(args.directory, args.skill_dir or [Path("~/.agents/skills")])
+            print(json.dumps(result))
+            return
+        if args.command == "connect":
+            if not args.session:
+                raise ValueError("connect requires --session PATH before the command")
+            if args.session.exists():
+                raise ValueError("Session already exists; reuse it without running connect again")
+            config_path = Path(
+                os.environ.get("ARTIPORT_CONFIG", "~/.config/artiport/client.json")
+            ).expanduser()
+            config = json.loads(config_path.read_text())
+            url = config["url"]
+            validate_origin(url)
+            owner = f"{args.name}-{uuid.uuid4().hex}"
+            command = config["token_command"]
+            if (
+                not isinstance(command, list)
+                or not command
+                or not all(isinstance(part, str) for part in command)
+            ):
+                raise ValueError("client.json token_command must be a nonempty argument array")
+            issued = subprocess.run([*command, owner], capture_output=True, text=True, timeout=30)
+            if issued.returncode:
+                raise ValueError(f"Task token issuer failed ({issued.returncode}): {issued.stderr}")
+            credentials = json.loads(issued.stdout)
+            if credentials.get("owner") != owner or credentials.get("scope") != "write":
+                raise ValueError("Token issuer did not return the requested task owner and scope")
+            if not credentials.get("token"):
+                raise ValueError("Task token issuer returned no token")
+            credentials["url"] = url
+            args.session.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with open(
+                args.session, "x", opener=lambda path, flags: os.open(path, flags, 0o600)
+            ) as out:
+                json.dump(credentials, out)
+            print(json.dumps({"session": str(args.session), "owner": owner, "url": url}))
+            return
+        if args.command in {"serve", "renderer"}:
+            if args.command == "serve":
+                from artiport.server import create_app
+            else:
+                from artiport.export import renderer_app as create_app
+
+            uvicorn.run(
+                create_app(),
+                host=args.host,
+                port=args.port,
+                proxy_headers=True,
+                forwarded_allow_ips="*",
+            )
+            return
+        if args.command == "admin":
+            store = Store(Settings.environment())
+            if args.action == "init":
+                if args.password_file:
+                    if stat.S_IMODE(args.password_file.stat().st_mode) & 0o077:
+                        raise ValueError("Password file must not be accessible to group or others")
+                    password = args.password_file.read_text().strip()
+                elif args.password_stdin:
+                    password = sys.stdin.read().strip()
+                else:
+                    password = getpass.getpass("Recovery password (16+ characters): ")
+                    if password != getpass.getpass("Confirm: "):
+                        raise ValueError("Passwords did not match")
+                Auth(store).initialize(password)
+                result = {"initialized": True}
+            elif args.action == "token":
+                result = {
+                    "owner": args.owner,
+                    "scope": args.scope,
+                    "token": store.token(args.owner, args.scope),
+                }
+            else:
+                result = {"changes": store.gc()}
+            print(json.dumps(result))
+            return
+        if args.session:
+            if stat.S_IMODE(args.session.stat().st_mode) & 0o077:
+                raise ValueError("Session file must not be accessible to group or others")
+            credentials = json.loads(args.session.read_text())
+            token, url = credentials["token"], credentials["url"]
+        else:
+            token = os.environ.get("ARTIPORT_TOKEN")
+            url = args.url or os.environ.get("ARTIPORT_URL", "http://localhost:8765")
+        if not token:
+            raise ValueError("Set ARTIPORT_TOKEN to your task token. See the server's /llms.txt")
+        with httpx.Client(
+            base_url=url.rstrip("/"), timeout=120, headers={"Authorization": f"Bearer {token}"}
+        ) as client:
+            if args.command == "publish":
+                if args.session and args.session.resolve().is_relative_to(args.directory.resolve()):
+                    raise ValueError("Keep the task session outside the published directory")
+                params = {
+                    key: getattr(args, key)
+                    for key in ("title", "description", "project", "entry", "expected")
+                    if getattr(args, key) is not None
+                }
+                if args.artifact:
+                    params["artifact_id"] = args.artifact
+                    if args.expected is None:
+                        raise ValueError("Updating requires --expected from artiport inspect")
+                response = client.post(
+                    "/api/artifacts",
+                    params=params,
+                    content=pack(args.directory),
+                    headers={
+                        "Content-Type": "application/zip",
+                        "Idempotency-Key": args.request_id or uuid.uuid4().hex,
+                    },
+                )
+            elif args.command == "list":
+                response = client.get(
+                    "/api/artifacts",
+                    params={
+                        "q": args.query,
+                        "offset": args.offset,
+                        "limit": args.limit,
+                        **({"state": args.state} if args.state else {}),
+                    },
+                )
+            else:
+                parts = args.artifact.split("@")
+                if len(parts) > 2 or not parts[0]:
+                    raise ValueError("Use an artifact ID, optionally followed by @REVISION")
+                artifact_id = parts[0]
+                revision = None
+                if len(parts) == 2:
+                    if (
+                        args.command not in {"copy", "download"}
+                        or not parts[1].isascii()
+                        or not parts[1].isdigit()
+                        or int(parts[1]) < 1
+                    ):
+                        raise ValueError("Only copy/download accept @REVISION, a positive integer")
+                    revision = int(parts[1])
+                path = f"/api/artifacts/{artifact_id}"
+                if args.command == "copy":
+                    response = client.post(
+                        path + "/copy",
+                        json={
+                            "revision": revision,
+                            "title": args.title,
+                        },
+                    )
+                elif args.command in {"revive", "archive"}:
+                    response = client.post(path + "/" + args.command)
+                elif args.command == "delete":
+                    response = client.delete(path)
+                elif args.command == "lineage":
+                    response = client.get(path + "/lineage")
+                elif args.command == "download":
+                    response = client.get(
+                        path + "/download",
+                        params={**({"revision": revision} if revision is not None else {})},
+                    )
+                else:
+                    response = client.get(path)
+            response.raise_for_status()
+            if args.command == "download":
+                with args.output.open("xb") as output:
+                    output.write(response.content)
+                print(json.dumps({"output": str(args.output)}))
+            else:
+                print(json.dumps(response.json(), ensure_ascii=False))
+    except (
+        Problem,
+        ValueError,
+        OSError,
+        httpx.HTTPError,
+        subprocess.SubprocessError,
+        KeyError,
+    ) as error:
+        if isinstance(error, httpx.HTTPStatusError):
+            message = error.response.text
+        else:
+            message = str(error)
+        print(json.dumps({"error": message}, ensure_ascii=False), file=sys.stderr)
+        raise SystemExit(1) from error
+
+
+if __name__ == "__main__":
+    main()

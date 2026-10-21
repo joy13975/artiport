@@ -1,0 +1,419 @@
+import asyncio
+import logging
+import mimetypes
+import secrets
+from contextlib import asynccontextmanager
+from importlib.resources import files
+from urllib.parse import quote
+
+import httpx
+from fastapi import Depends, FastAPI, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from artiport.auth import Auth, digest
+from artiport.config import CONTENT_SANDBOX, Settings, content_headers
+from artiport.content import navigation_offset
+from artiport.store import Problem, Store
+
+LOGGER = logging.getLogger("artiport")
+
+
+class Login(BaseModel):
+    password: str = Field(max_length=1024)
+
+
+class Credential(BaseModel):
+    challenge_id: str = Field(max_length=128)
+    credential: dict
+    name: str = Field(default="Passkey", max_length=100)
+
+
+class TokenInput(BaseModel):
+    owner: str = Field(min_length=1, max_length=160)
+    scope: str = "write"
+
+
+class CopyInput(BaseModel):
+    revision: int | None = Field(default=None, ge=1)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class PinInput(BaseModel):
+    pinned: bool
+
+
+def create_app(settings=None, clock=None):
+    settings = settings or Settings.environment()
+    store = Store(settings, **({"clock": clock} if clock else {}))
+    auth = Auth(store)
+    navigation = files("artiport").joinpath("web/content.js").read_bytes()
+    with store.transaction() as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS views (token TEXT PRIMARY KEY, artifact_id TEXT, "
+            "revision INTEGER, session_hash TEXT, expires REAL)"
+        )
+
+    async def collector():
+        while True:
+            await run_in_threadpool(store.gc)
+            await asyncio.sleep(3600)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        task = asyncio.create_task(collector())
+
+        def failed(finished):
+            if not finished.cancelled() and finished.exception():
+                app.state.lifecycle_error = str(finished.exception())
+                LOGGER.error("Lifecycle worker failed", exc_info=finished.exception())
+
+        task.add_done_callback(failed)
+        try:
+            yield
+        finally:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    app = FastAPI(title="Artiport", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.store, app.state.auth, app.state.lifecycle_error = store, auth, None
+    pdf_lock = asyncio.Lock()
+
+    @app.exception_handler(Problem)
+    async def problem(request, error):
+        return JSONResponse(
+            {"error": {"code": error.code, "message": error.message}}, status_code=error.status
+        )
+
+    @app.middleware("http")
+    async def boundaries(request, call_next):
+        origin = str(request.base_url).rstrip("/")
+        if (
+            origin not in {settings.origin, settings.content_origin}
+            and request.url.path != "/health"
+        ):
+            return JSONResponse({"error": {"message": "Unknown Artiport host"}}, status_code=400)
+        if origin == settings.content_origin and not request.url.path.startswith("/v/"):
+            return Response(status_code=404)
+        if origin == settings.origin and request.url.path.startswith("/v/"):
+            return Response(status_code=404)
+        if (
+            request.method not in {"GET", "HEAD", "OPTIONS"}
+            and not request.headers.get("authorization", "").startswith("Bearer ")
+            and request.headers.get("origin") != settings.origin
+        ):
+            return JSONResponse({"error": {"message": "Request origin rejected"}}, status_code=403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"
+        if origin == settings.origin:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; style-src 'self'; "
+                f"frame-src {settings.content_origin}; object-src 'none'; "
+                "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            )
+        return response
+
+    def identity(request: Request):
+        header = request.headers.get("authorization", "")
+        if header.startswith("Bearer "):
+            return store.identity(header.removeprefix("Bearer "))
+        return auth.session(request.cookies.get(auth.cookie))
+
+    def browser(request: Request):
+        return auth.session(request.cookies.get(auth.cookie))
+
+    def writer(who=Depends(identity)):
+        if who["scope"] == "read":
+            raise Problem(
+                403, "READ_ONLY", "This token is read-only; it cannot renew or change artifacts"
+            )
+        return who
+
+    def set_session(response, token):
+        response.set_cookie(
+            auth.cookie,
+            token,
+            httponly=True,
+            samesite="strict",
+            secure=settings.origin.startswith("https:"),
+            max_age=settings.session_seconds,
+        )
+        return response
+
+    @app.get("/health")
+    def health():
+        return JSONResponse(
+            {"ok": app.state.lifecycle_error is None, "lifecycle_error": app.state.lifecycle_error},
+            status_code=503 if app.state.lifecycle_error else 200,
+        )
+
+    @app.get("/api/auth/status")
+    def status(request: Request):
+        with store.transaction() as db:
+            initialized = bool(db.execute("SELECT 1 FROM settings WHERE key='password'").fetchone())
+            passkeys = db.execute("SELECT count(*) FROM passkeys").fetchone()[0]
+        authenticated = False
+        if request.cookies.get(auth.cookie):
+            try:
+                auth.session(request.cookies[auth.cookie])
+                authenticated = True
+            except Problem as error:
+                if error.status != 401:
+                    raise
+        return {"initialized": initialized, "authenticated": authenticated, "passkeys": passkeys}
+
+    @app.post("/api/auth/password")
+    def password(data: Login, request: Request):
+        token = auth.password(data.password, request.client.host)
+        return set_session(JSONResponse({"ok": True}), token)
+
+    @app.post("/api/auth/logout")
+    def logout(request: Request, who=Depends(browser)):
+        auth.logout(request.cookies[auth.cookie])
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(auth.cookie)
+        return response
+
+    @app.post("/api/auth/passkey/options")
+    def passkey_options():
+        return auth.options("login")
+
+    @app.post("/api/auth/passkey/verify")
+    def passkey_verify(data: Credential):
+        token = auth.verify("login", data.challenge_id, data.credential)
+        return set_session(JSONResponse({"ok": True}), token)
+
+    @app.post("/api/auth/passkey/register/options")
+    def register_options(who=Depends(browser)):
+        return auth.options("register", who["session"])
+
+    @app.post("/api/auth/passkey/register/verify")
+    def register_verify(data: Credential, who=Depends(browser)):
+        auth.verify("register", data.challenge_id, data.credential, who["session"], data.name)
+        return {"ok": True}
+
+    @app.post("/api/tokens")
+    def token(data: TokenInput, who=Depends(browser)):
+        return {
+            "token": store.token(data.owner, data.scope),
+            "owner": data.owner,
+            "scope": data.scope,
+        }
+
+    @app.get("/api/artifacts")
+    def listing(
+        q: str = "",
+        state: str | None = None,
+        offset: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1, le=200),
+        who=Depends(identity),
+    ):
+        return store.listing(q, state, offset, limit)
+
+    @app.post("/api/artifacts")
+    async def publish(
+        request: Request,
+        title: str,
+        description: str = "",
+        project: str = "",
+        entry: str = "index.html",
+        artifact_id: str | None = None,
+        expected: int | None = Query(None, ge=1),
+        who=Depends(writer),
+    ):
+        package = bytearray()
+        async for chunk in request.stream():
+            package.extend(chunk)
+            if len(package) > settings.max_upload:
+                raise Problem(413, "PACKAGE_TOO_LARGE", "Compressed package exceeds upload limit")
+        return await run_in_threadpool(
+            store.publish,
+            who["owner"],
+            bytes(package),
+            title,
+            description,
+            project,
+            entry,
+            artifact_id,
+            expected,
+            request.headers.get("idempotency-key"),
+        )
+
+    @app.get("/api/artifacts/{artifact_id}")
+    def describe(artifact_id: str, who=Depends(identity)):
+        return store.describe(artifact_id)
+
+    @app.get("/api/artifacts/{artifact_id}/lineage")
+    def lineage(artifact_id: str, who=Depends(identity)):
+        return store.lineage(artifact_id)
+
+    @app.post("/api/artifacts/{artifact_id}/copy")
+    def copy(artifact_id: str, data: CopyInput, who=Depends(writer)):
+        return store.copy(who["owner"], artifact_id, data.revision, data.title)
+
+    @app.post("/api/artifacts/{artifact_id}/pin")
+    def pin(artifact_id: str, data: PinInput, who=Depends(writer)):
+        owner = store.describe(artifact_id)["owner"] if who["scope"] == "admin" else who["owner"]
+        return store.pin(artifact_id, owner, data.pinned)
+
+    @app.post("/api/artifacts/{artifact_id}/revive")
+    def revive(artifact_id: str, who=Depends(writer)):
+        owner = store.describe(artifact_id)["owner"] if who["scope"] == "admin" else who["owner"]
+        return store.revive(artifact_id, owner)
+
+    @app.post("/api/artifacts/{artifact_id}/archive")
+    def archive(artifact_id: str, who=Depends(writer)):
+        owner = store.describe(artifact_id)["owner"] if who["scope"] == "admin" else who["owner"]
+        return store.archive(artifact_id, owner)
+
+    @app.delete("/api/artifacts/{artifact_id}")
+    def delete(artifact_id: str, who=Depends(writer)):
+        owner = store.describe(artifact_id)["owner"] if who["scope"] == "admin" else who["owner"]
+        return store.delete(artifact_id, owner)
+
+    @app.post("/api/artifacts/{artifact_id}/open")
+    def open_artifact(
+        artifact_id: str,
+        revision: int | None = Query(None, ge=1),
+        who=Depends(browser),
+    ):
+        with store.transaction() as db:
+            artifact = store._artifact(db, artifact_id)
+            rev = store._revision(db, artifact, revision)
+        store.open(artifact_id)
+        token = secrets.token_urlsafe(32)
+        with store.transaction() as db:
+            db.execute("DELETE FROM views WHERE expires<=?", (store.clock(),))
+            db.execute(
+                "INSERT INTO views VALUES (?,?,?,?,?)",
+                (
+                    digest(token),
+                    artifact_id,
+                    rev["number"],
+                    who["session"],
+                    store.clock() + settings.session_seconds,
+                ),
+            )
+        path = quote(rev["entry"], safe="/")
+        package_url = f"{settings.content_origin}/v/{token}/"
+        return {
+            "view_url": f"{package_url}{path}",
+            "package_url": package_url,
+            "sandbox": CONTENT_SANDBOX,
+        }
+
+    @app.get("/v/{token}/{path:path}")
+    def content(token: str, path: str):
+        with store.transaction() as db:
+            view = db.execute(
+                "SELECT v.* FROM views v JOIN sessions s ON s.hash=v.session_hash "
+                "WHERE v.token=? AND v.expires>? AND s.expires>?",
+                (digest(token), store.clock(), store.clock()),
+            ).fetchone()
+        if view is None:
+            raise Problem(401, "VIEW_EXPIRED", "Open the artifact through Artiport again")
+        data = store.content(view["artifact_id"], view["revision"], path)
+        package_url = f"{settings.content_origin}/v/{token}/"
+        media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        if media_type == "text/html":
+            insertion = navigation_offset(data)
+
+            def chunks():
+                source = memoryview(data)
+                for part in (
+                    source[:insertion],
+                    b"<script>" + navigation + b"</script>",
+                    source[insertion:],
+                ):
+                    for offset in range(0, len(part), 65536):
+                        yield part[offset : offset + 65536]
+
+            return StreamingResponse(
+                chunks(), media_type=media_type, headers=content_headers(package_url)
+            )
+        return Response(
+            data,
+            media_type=media_type,
+            headers=content_headers(package_url),
+        )
+
+    @app.get("/api/artifacts/{artifact_id}/download")
+    def download(artifact_id: str, revision: int | None = Query(None, ge=1), who=Depends(identity)):
+        rev, output = store.export_package(artifact_id, revision)
+        return Response(
+            output,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{artifact_id}.zip"'},
+        )
+
+    @app.get("/api/artifacts/{artifact_id}/pdf")
+    async def pdf(
+        artifact_id: str, revision: int | None = Query(None, ge=1), who=Depends(identity)
+    ):
+        if pdf_lock.locked():
+            raise Problem(503, "EXPORT_BUSY", "Another PDF is rendering; try again shortly")
+        async with pdf_lock:
+            rev, package = await run_in_threadpool(store.export_package, artifact_id, revision)
+            try:
+                async with asyncio.timeout(40), httpx.AsyncClient(timeout=35) as client:
+                    response = await client.post(
+                        f"{settings.renderer_url}/pdf",
+                        params={"entry": rev["entry"]},
+                        content=package,
+                        headers={"Content-Type": "application/zip"},
+                    )
+            except (httpx.TransportError, TimeoutError) as error:
+                raise Problem(503, "RENDERER_UNAVAILABLE", "PDF renderer is unavailable") from error
+            if not response.is_success:
+                failure = response.json()["error"]
+                raise Problem(response.status_code, failure["code"], failure["message"])
+        return Response(
+            response.content,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="{artifact_id}-r{rev["number"]}.pdf"'
+                )
+            },
+        )
+
+    @app.get("/api/sync")
+    def sync(
+        after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=200), who=Depends(identity)
+    ):
+        return store.feed(after, limit)
+
+    @app.get("/api/inventory")
+    def inventory(who=Depends(identity)):
+        with store.transaction() as db:
+            return {
+                "instance_id": db.execute(
+                    "SELECT value FROM settings WHERE key='instance_id'"
+                ).fetchone()[0],
+                "ids": [
+                    row[0] for row in db.execute("SELECT id FROM artifacts WHERE state!='deleted'")
+                ],
+                "cursor": db.execute("SELECT coalesce(max(sequence),0) FROM events").fetchone()[0],
+            }
+
+    @app.get("/llms.txt")
+    def guide():
+        return FileResponse(
+            str(files("artiport").joinpath("web/guide.md")), media_type="text/plain"
+        )
+
+    @app.get("/{path:path}")
+    def portal(path: str):
+        if path in {"app.js", "style.css", "theme.js", "theme.css", "artifact.css"}:
+            return FileResponse(str(files("artiport").joinpath(f"web/{path}")))
+        if path == "" or path.startswith("a/"):
+            return FileResponse(str(files("artiport").joinpath("web/index.html")))
+        return Response(status_code=404)
+
+    return app

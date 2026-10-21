@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Artiport</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Artiport home"><svg width="27" height="27" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 27 14 5h5l10 22h-6l-2-5H12l-2 5Zm10-10h5l-2.5-7Z" fill="currentColor"/></svg>artiport<span class="edition">PERSONAL</span></a>
+    <nav aria-label="Account" id="account" hidden>
+      <details class="dropdown">
+        <summary role="button" aria-label="Account options">Account <span aria-hidden="true">⌄</span></summary>
+        <div class="menu">
+          <button id="settings-button">Settings</button>
+          <a href="/llms.txt" target="_blank" rel="noopener">Agent guide</a>
+          <button id="logout">Sign out</button>
+        </div>
+      </details>
+    </nav>
+  </header>
+  <div id="error" class="error" role="alert" hidden></div>
+  <div id="action-status" class="feedback" role="status"></div>
+  <main>
+    <section id="login" class="login" aria-labelledby="signin-title" hidden>
+      <h1 id="signin-title">Sign in</h1>
+      <button class="primary" id="passkey-login">Sign in with a passkey</button>
+      <p id="login-help" class="muted" aria-live="polite"></p>
+      <details id="recovery"><summary>Can’t use a passkey?</summary>
+        <form id="password-form">
+          <label for="password">Recovery password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button type="submit">Sign in with password</button>
+        </form>
+      </details>
+    </section>
+    <section id="library" hidden>
+      <div class="page-heading"><div><h1>Artifacts</h1></div><button id="publish-help">Publish an artifact <span aria-hidden="true">↗</span></button></div>
+      <div class="toolbar"><label class="search"><span class="sr-only">Search artifacts</span><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg><input id="search" type="search" placeholder="Search titles, content, projects…" autocomplete="off"></label><label class="state-label">Show <select id="state"><option value="">All artifacts</option><option value="active">Active</option><option value="dormant">Dormant</option><option value="archived">Archived</option></select></label></div>
+      <div class="list-heading"><span>ARTIFACT</span><span>OWNER / PROJECT</span><span>STATE</span><span>UPDATED</span></div>
+      <div id="artifact-list" aria-live="polite"></div>
+      <div class="list-footer"><span id="count" class="muted"></span><button id="more" hidden>Load more</button></div>
+      <p class="retention-note">Pin artifacts to exclude them from automatic cleanup.</p>
+    </section>
+    <section id="detail" hidden></section>
+  </main>
+  <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
+    <form method="dialog" class="dialog-heading"><h2 id="delete-title">Delete artifact?</h2><button id="close-delete" class="quiet" aria-label="Close deletion confirmation">×</button></form>
+    <p id="delete-description">Delete all revisions of <strong id="delete-artifact-name"></strong>? This permanently removes its files and cannot be undone. Independent copies and lineage remain.</p>
+    <div class="dialog-actions"><button id="cancel-delete" autofocus>Cancel</button><button id="confirm-delete" class="destructive">Delete permanently</button></div>
+  </dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog" class="dialog-heading"><h2 id="settings-title">Settings</h2><button class="quiet" aria-label="Close settings">×</button></form>
+    <section><h3>Appearance</h3><label for="theme">Theme</label><select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></section>
+    <section><h3>Passkeys</h3><p class="muted">Add a passkey for this device or your password manager.</p><button id="add-passkey">Add a passkey</button><p id="passkey-status" role="status"></p></section>
+    <section><h3>Agent access</h3><p class="muted">Issue a token for one task. Other tasks must copy its artifacts before making changes.</p>
+      <form id="token-form"><label for="owner">Task namespace</label><input id="owner" required maxlength="160" placeholder="research-quarterly-report" autocomplete="off"><label for="scope">Access</label><select id="scope"><option value="write">Read and publish own artifacts</option><option value="read">Read-only (for integrations)</option></select><button type="submit">Create token</button></form>
+      <div id="token-result" hidden><p>Shown once. Save this token in the task environment.</p><textarea id="token-value" rows="3" readonly aria-label="New task token"></textarea><button id="copy-token">Copy token</button></div>
+    </section>
+  </dialog>
+  <dialog id="publish-dialog" aria-labelledby="publish-title">
+    <form method="dialog" class="dialog-heading"><h2 id="publish-title">Publish from any agent</h2><button class="quiet" aria-label="Close publishing guide">×</button></form>
+    <p>Give your task a token in Settings, then publish the output directory:</p>
+    <pre><code>artiport publish ./dist \
+  --title "My report" \
+  --project research</code></pre>
+    <p>The command returns a permanent Artiport link. HTML, scripts, and relative assets travel together.</p>
+    <a href="/llms.txt" target="_blank" rel="noopener">Read the complete agent guide ↗</a>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,40 @@
+[project]
+name = "artiport"
+version = "0.1.0"
+description = "A personal static artifact port for every agent"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn>=0.34,<1",
+  "httpx>=0.28,<1",
+  "argon2-cffi>=23,<26",
+  "webauthn>=2.7,<3",
+  "zstandard>=0.23,<1",
+  "playwright>=1.58,<2",
+  "psutil>=7,<8",
+]
+
+[project.scripts]
+artiport = "artiport.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.12", "pypdf>=6,<7"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

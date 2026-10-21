@@ -1,0 +1,70 @@
+@layer artiport {
+  :root {
+    color-scheme: light dark;
+    --artiport-bg: light-dark(#ffffff, #10151d);
+    --artiport-ink: light-dark(#172333, #e6edf6);
+    --artiport-muted: light-dark(#596777, #a9b7ca);
+    --artiport-line: light-dark(#dce3ec, #344255);
+    --artiport-soft: light-dark(#f3f6fa, #19212d);
+    --artiport-accent: light-dark(#1455cc, #8ab4ff);
+    font: 16px/1.65 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: var(--artiport-ink);
+    background: var(--artiport-bg);
+    overflow-wrap: anywhere;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; }
+  main { width: min(100% - 40px, 1120px); margin: auto; padding-block: clamp(28px, 5vw, 64px); }
+  header, section, article, aside, footer, fieldset, .grid > * { min-width: 0; }
+  section + section { margin-block-start: 32px; }
+  h1, h2, h3, h4 { line-height: 1.2; text-wrap: balance; margin: 1.5em 0 .65em; }
+  h1 { font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -.025em; max-width: 26ch; margin-top: 0; }
+  h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.015em; }
+  h3 { font-size: 1.2rem; }
+  p, ul, ol, dl, blockquote, figure, pre, table { margin: 0 0 1.25rem; }
+  p, li { max-width: 72ch; }
+  ul, ol { padding-inline-start: 1.5em; }
+  li + li { margin-top: .35em; }
+  a { color: var(--artiport-accent); text-underline-offset: .18em; }
+  small, figcaption, .muted { color: var(--artiport-muted); font-size: .875rem; }
+  img, svg, video, canvas { max-width: 100%; height: auto; }
+  iframe, embed, object, audio { max-width: 100%; }
+  figure { margin-inline: 0; }
+  figcaption { margin-top: .5rem; }
+  blockquote { border-inline-start: 2px solid var(--artiport-line); padding-inline-start: 1rem; color: var(--artiport-muted); }
+  hr { border: 0; border-top: 1px solid var(--artiport-line); margin-block: 2rem; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .9em; }
+  code { background: var(--artiport-soft); padding: .15em .3em; border-radius: 3px; }
+  pre { max-width: 100%; overflow-x: auto; padding: 1rem; background: var(--artiport-soft); border-radius: 6px; }
+  pre code { padding: 0; background: none; font-size: 1em; }
+  table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; text-align: start; font-size: .875rem; }
+  th, td { border-bottom: 1px solid var(--artiport-line); padding: .75rem 1rem; vertical-align: top; }
+  th { font-weight: 600; background: var(--artiport-soft); }
+  th:first-child, td:first-child { padding-inline-start: .75rem; }
+  caption { text-align: start; font-weight: 600; margin-bottom: .5rem; }
+  .table-scroll { max-width: 100%; overflow-x: auto; margin-bottom: 1.25rem; }
+  .table-scroll table { display: table; min-width: 100%; margin-bottom: 0; overflow: visible; }
+  button, input, select, textarea { font: inherit; max-width: 100%; color: inherit; }
+  button, input:not([type="checkbox"]):not([type="radio"]), select, textarea {
+    min-height: 44px; border: 1px solid var(--artiport-line); border-radius: 6px;
+    padding: .6rem .85rem; background: var(--artiport-bg);
+  }
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { width: 100%; }
+  textarea { resize: vertical; }
+  button { cursor: pointer; font-weight: 600; background: var(--artiport-soft); touch-action: manipulation; }
+  button:disabled { opacity: .6; cursor: not-allowed; }
+  label { display: block; margin-bottom: .4rem; font-weight: 500; }
+  form > * + * { margin-block-start: .75rem; }
+  fieldset { margin: 0; border: 1px solid var(--artiport-line); padding: 1rem; }
+  summary { cursor: pointer; min-height: 44px; padding-block: .6rem; font-weight: 600; }
+  :focus-visible { outline: 3px solid var(--artiport-accent); outline-offset: 3px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.5rem; }
+  .grid > * > :first-child { margin-block-start: 0; }
+  [hidden]:not([hidden="until-found" i]) { display: none; }
+
+  @media (max-width: 480px) {
+    main { width: calc(100% - 32px); }
+    th, td { padding: .65rem .75rem; }
+  }
+}

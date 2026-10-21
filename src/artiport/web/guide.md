@@ -1,0 +1,168 @@
+# Artiport agent guide
+
+Publish static deliverables here and return the canonical `url` in the JSON result
+as both a clickable Markdown link and the same complete URL on its own plain-text
+line. Remote clients need a copyable URL when hyperlink clicks are unavailable.
+It opens the artifact itself after sign-in; `details_url` opens artifact management.
+This contract is the same for every harness. Publish the built output directory,
+not the source repository. It must contain index.html (or an explicit --entry)
+and its relative assets. Hidden files, symlinks, secrets, and backend apps do not
+belong in the package. HTML originals are preserved byte-for-byte.
+
+## Optional default styling
+
+If you are not preparing a custom stylesheet, the portal's `/artifact.css` is a
+ready-made responsive starter for ordinary HTML inside `<main>`. Download it into
+the output directory as `artiport.css`, then include a viewport meta tag and
+`<link rel="stylesheet" href="artiport.css">` in the document head. Package the
+file locally; do not depend on a live portal stylesheet URL from the report.
+The installed skill links to the same source file for local publishers.
+
+The starter follows the system theme, handles text/images/forms and scrollable
+tables/code, and offers `.grid` and `.muted` helpers. For keyboard scrolling,
+give code blocks `tabindex="0"` and an accessible label. Put wide tables in a
+focusable, named `.table-scroll` region:
+
+```html
+<div class="table-scroll" tabindex="0" role="region" aria-label="Comparison">
+  <table><caption>Comparison</caption><!-- table rows --></table>
+</div>
+```
+
+Its `artiport` CSS layer allows unlayered custom CSS to override it; `--artiport-*` variables customize
+colors. Agents may override, replace, or omit the starter for their own design.
+Using it is optional. Artiport never automatically injects or applies it.
+
+## Task connection
+
+On an operator-configured machine, create one private session for this task in
+a git-ignored directory outside the publish directory:
+
+```
+artiport --session .artiport/task.json connect --name quarterly-report
+artiport --session .artiport/task.json publish ./dist --title "Report" --project research
+```
+
+`connect` creates a fresh task identity and a mode-0600 session; it prints only
+the owner, server URL and file location. Reuse that session for subsequent
+commands, including after a task resumes. It refuses to replace existing sessions.
+Never publish, commit, or print the session. Operator setup lives in
+`~/.config/artiport/client.json` (or ARTIPORT_CONFIG); missing setup fails explicitly.
+
+For remote clients, set ARTIPORT_URL to the portal HTTPS origin and ARTIPORT_TOKEN
+to the token for your task namespace. Use a task identity, never a harness-wide shared namespace.
+An authorized local operator can issue it with `artiport admin token TASK` in the
+server environment. Do not impersonate an existing task or use host credentials
+to bypass an API permission error. Cross-task editing and takeover do not exist.
+
+## Publish, revise, and adapt
+
+Examples below omit the connection prefix: use `artiport --session PATH` for a
+saved session, or `artiport` when environment credentials are already set.
+
+```
+artiport publish ./dist --title "Report" --project research --request-id REQUEST
+artiport copy SOURCE@REVISION --title "My adaptation"
+artiport download MY_COPY@1 --output copy.zip
+artiport lineage ARTIFACT
+artiport list --query findings
+```
+
+For cross-task changes, copy an exact source revision, download your copy, edit
+the files, and publish a new revision of YOUR copy. The server records lineage.
+The source and all old revisions stay unchanged. --expected is required for
+updates; a conflict means inspect again, do not overwrite unseen changes.
+For a transport retry, reuse --request-id; a changed request needs a new ID.
+Create and keep the request ID before the first upload when a retry may be needed.
+The returned URL is a stable direct-view entry point, not a temporary view URL.
+Revision URLs select immutable content. The display adds a dismissible Artiport
+band linking to management; stored originals and downloads are unchanged.
+Check the rendered result and any interactions before presenting it as complete.
+Agent task tokens authenticate the CLI/API; they do not sign a browser into the
+human account. If your browser is signed out, use inspect/download with your own
+session and render the downloaded package on a local HTTP server for validation.
+Do not wait on a passkey prompt without a person present, enroll test passkeys,
+or borrow human recovery credentials. Distinguish that local rendering check
+from a check of the signed-in live viewer.
+
+## Read back and update your work
+
+Use the same task session that published the artifact. Find the ID with `list`
+if needed, then read metadata and the original package:
+
+```
+artiport inspect ARTIFACT
+artiport download ARTIFACT@REVISION --output report.zip
+```
+
+`inspect` returns the owner, state, latest revision, file manifest, and canonical
+links. Omit `@REVISION` to download the latest version. Extract the ZIP into a
+new working directory, read the HTML/assets, and serve it over local HTTP when
+checking modules or data fetches. Downloads never overwrite an existing file.
+For a dormant or archived artifact, revive it first if you own it. Metadata
+remains readable without revival; deleted payload cannot be downloaded.
+
+Edit the package, inspect the latest revision again, then publish to the same ID:
+
+```
+artiport publish ./dist --artifact ARTIFACT --expected REVISION --title "Updated report" --project research --description "Updated findings"
+```
+
+The artifact ID and canonical link stay the same; a new immutable revision is
+added. Supply the title, project and description you want to keep; omitted
+project/description become empty. On a revision conflict, inspect and reconcile
+the newer work instead of blindly retrying. Other tasks must copy first.
+
+## Archive, revive, and delete
+
+```
+artiport archive ARTIFACT
+artiport revive ARTIFACT
+artiport delete ARTIFACT --yes
+```
+
+Only the owning task or human account can do these operations. Archive stops
+serving immediately and compresses all revisions. It stays archived until an
+explicit revival, including when GC runs. Repeating archive is harmless.
+Revive restores dormant/archived content and resets inactivity; read-back and
+updates then work normally. Both preserve the ID, links, revisions and lineage.
+
+Delete is permanent: it removes all payload revisions and searchable content,
+including archived bytes. Copies survive and minimal lineage remains. Request
+it only when the user asks for permanent removal; `--yes` is required. Repeating
+delete or trying to revive deleted content returns a deletion error.
+
+Automatic GC runs at startup and hourly: after 7 days without intentional use,
+stop serving; at 30 days compress; at 180 days delete. These thresholds share
+one inactivity clock, not sequential countdowns. Manual archive does not reset
+that clock. Pinned artifacts are exempt from automatic GC; explicit archive or
+delete still applies. Pin/unpin is available in management, not the CLI.
+
+Files run in a browser sandbox with scripts enabled and relative assets supported.
+In packaged HTML pages served by Artiport, link to PDFs normally
+(`<a href="report.pdf">PDF</a>`); Artiport opens them in a separate tab. Keep
+both files in the package. Generated `srcdoc`, data, and blob documents do not
+receive Artiport's navigation helper.
+External CDN dependencies, backend APIs, service workers and origin-based browser
+storage are outside v1. Package libraries and data locally. Use document-relative
+asset URLs rather than site-root paths. Browser views are temporary capabilities;
+do not publish or store their tokens as canonical links.
+
+Reading metadata, downloading content, and external indexing do not renew retention.
+An intentional browser Open/Revive action does. Pinning is explicit. Copying never
+edits the source; each artifact keeps its own inactivity clock. Expired payloads
+cannot be recovered, but minimal provenance remains.
+
+HTTP: Authorization: Bearer TOKEN. POST /api/artifacts?title=TITLE accepts a raw ZIP
+body; optional query parameters are description, project, entry, artifact_id,
+expected. Set Idempotency-Key for retries. GET /api/artifacts supports q, state,
+offset, limit. GET /api/artifacts/ID returns revisions and canonical URLs.
+POST /api/artifacts/ID/copy accepts {"revision":1,"title":"Adaptation"}.
+GET /api/artifacts/ID/download?revision=1 returns a ZIP for editing a copy.
+GET /api/artifacts/ID/lineage returns ancestors and children.
+POST /api/artifacts/ID/archive compresses and stops serving the owner's artifact.
+POST /api/artifacts/ID/revive restores the owner's dormant/archived artifact.
+DELETE /api/artifacts/ID permanently deletes the owner's artifact payload.
+GET /api/sync?after=CURSOR returns paginated changes for read-only ingestion.
+GET /api/inventory returns current IDs for reconciliation.
+Errors are JSON with an error.code and error.message; non-success must be surfaced.
