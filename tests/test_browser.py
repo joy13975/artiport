@@ -27,6 +27,7 @@ from artiport.store import HUMAN_OWNER, Store
         ("webkit", "top-control"),
         ("webkit", "artifact-style"),
         ("webkit", "multipage"),
+        ("chromium", "multipage"),
         ("webkit", "stored-theme"),
     ],
 )
@@ -48,6 +49,8 @@ def test_browser_assets_reload_and_passkey_signin(tmp_path, engine, scenario, re
             html = (
                 prefix + '<p id="result"></p><button id="counter">0</button>'
                 '<a href="second.html">Next page</a>'
+                '<button id="slide">Slide 3</button>'
+                '<a href="pages/second%20page.html?filter=blue#detail">Nested page</a>'
                 '<script type="module" nonce="report-script" src="app.js"></script>'
             )
             if scenario == "standard":
@@ -62,6 +65,7 @@ def test_browser_assets_reload_and_passkey_signin(tmp_path, engine, scenario, re
                     "</head><body><main><h1>Responsive report</h1>"
                     + html
                     + '<label for="report-filter">Filter report</label><input id="report-filter">'
+                    '<button id="fullscreen">Full screen</button>'
                     '<img alt="Wide chart" src="chart.svg" width="1600" height="200">'
                     '<iframe title="Embedded preview" width="1600" height="120" '
                     'src="embedded.html"></iframe>'
@@ -110,12 +114,22 @@ def test_browser_assets_reload_and_passkey_signin(tmp_path, engine, scenario, re
                 archive.writestr("one-pager.pdf", pdf.getvalue())
             archive.writestr("index.html", html)
             archive.writestr("second.html", "<h1>Second page</h1>" + html)
+            archive.writestr(
+                "pages/second page.html",
+                '<!doctype html><h1>Nested page</h1><p id="route"></p>'
+                '<script>document.querySelector("#route").textContent='
+                "location.search+location.hash</script>",
+            )
             archive.writestr("data.json", '{"value":"loaded"}')
             archive.writestr(
                 "app.js",
                 "const d=await(await fetch('./data.json')).json();"
                 "document.querySelector('#result').textContent=d.value;"
                 "document.querySelector('#counter').onclick=e=>e.target.textContent='1';"
+                "document.querySelector('#slide').onclick=()=>history.replaceState(null,'','#3');"
+                "const fullscreen=document.querySelector('#fullscreen');"
+                "if(fullscreen) fullscreen.onclick=()=>document.fullscreenElement?"
+                "document.exitFullscreen():document.documentElement.requestFullscreen();"
                 "if(document.querySelector('#top')) document.querySelector('#top').onclick="
                 "e=>e.target.textContent='Top control worked';",
             )
@@ -205,6 +219,17 @@ def test_browser_assets_reload_and_passkey_signin(tmp_path, engine, scenario, re
                             "e => [e.id, e.dataset.owner, e.dataset.note, document.compatMode]"
                         ) == ["report-head", "report", "heading > excerpt", "CSS1Compat"]
                         original_url = page.url
+                        if engine == "chromium":
+                            fullscreen = content.get_by_role(
+                                "button", name="Full screen", exact=True
+                            )
+                            fullscreen.click()
+                            page.locator("iframe:fullscreen").wait_for()
+                            assert content.locator("html").evaluate(
+                                "el => document.fullscreenElement === el"
+                            )
+                            fullscreen.click()
+                            page.locator("iframe:fullscreen").wait_for(state="detached")
                         pdf_pages = []
                         for link, use_keyboard in (
                             (content.get_by_role("link", name="1-page PDF", exact=True), False),
@@ -350,6 +375,52 @@ def test_browser_assets_reload_and_passkey_signin(tmp_path, engine, scenario, re
                     report.bring_to_front()
                     report_content = report.frame_locator("iframe")
                     report_content.get_by_text("loaded", exact=True).wait_for()
+                    if scenario == "standard" and engine == "chromium":
+                        report.get_by_role("button", name="Enter fullscreen", exact=True).click()
+                        report.locator("html:fullscreen").wait_for()
+                        report.get_by_role("button", name="Exit fullscreen", exact=True).click()
+                        report.locator("html:fullscreen").wait_for(state="detached")
+                        entry_url = report.url
+                        report.goto(entry_url.rsplit("/", 1)[0] + "/chart.svg")
+                        report.frame_locator("iframe").locator("svg").wait_for()
+                        report.get_by_role("button", name="Enter fullscreen", exact=True).click()
+                        report.locator("html:fullscreen").wait_for()
+                        report.get_by_role("button", name="Exit fullscreen", exact=True).click()
+                        report.locator("html:fullscreen").wait_for(state="detached")
+                        report.goto(entry_url)
+                        report_content.get_by_text("loaded", exact=True).wait_for()
+                        view_url = report.locator("iframe").get_attribute("src")
+                        report.evaluate(
+                            "data => new Promise(resolve => {"
+                            "window.addEventListener('message', "
+                            "() => queueMicrotask(resolve), {once:true});"
+                            "window.postMessage(data, '*');})",
+                            {
+                                "type": "artiport-location",
+                                "url": view_url.replace("index.html", "second.html"),
+                            },
+                        )
+                        assert report.url == entry_url
+                        report_content.get_by_role(
+                            "heading", name="Responsive report", exact=True
+                        ).wait_for()
+                        report.evaluate(
+                            "() => {window.rejectedMessage = new Promise(resolve => "
+                            "window.addEventListener('message', "
+                            "() => queueMicrotask(resolve), {once:true}));}"
+                        )
+                        report_content.locator("html").evaluate(
+                            "(_, data) => window.parent.postMessage(data, '*')",
+                            {
+                                "type": "artiport-location",
+                                "url": view_url.replace("/v/", "/v/another-package/"),
+                            },
+                        )
+                        report.evaluate("() => window.rejectedMessage")
+                        assert report.url == entry_url
+                        report_content.get_by_role(
+                            "heading", name="Responsive report", exact=True
+                        ).wait_for()
                     if scenario == "standard":
                         report.set_viewport_size({"width": 320, "height": 844})
                         exporting = report.get_by_role("button", name="Export artifact", exact=True)
@@ -434,12 +505,50 @@ def test_browser_assets_reload_and_passkey_signin(tmp_path, engine, scenario, re
                         report_content.get_by_role(
                             "heading", name="Second page", exact=True
                         ).wait_for()
+                        report.wait_for_url("**/open/second.html", timeout=3000)
+                        report.go_back()
+                        report_content.get_by_text("loaded", exact=True).wait_for()
+                        report_content.get_by_role(
+                            "heading", name="Second page", exact=True
+                        ).wait_for(state="hidden")
+                        report.wait_for_url("**/open/index.html", timeout=3000)
+                        report.go_forward()
+                        report_content.get_by_role(
+                            "heading", name="Second page", exact=True
+                        ).wait_for()
+                        report.wait_for_url("**/open/second.html", timeout=3000)
+                        report.reload()
+                        report_content.get_by_role(
+                            "heading", name="Second page", exact=True
+                        ).wait_for()
+                        report_content.get_by_role("button", name="Slide 3", exact=True).click()
+                        report.wait_for_url("**/open/second.html#3", timeout=3000)
+                        report.reload()
+                        report_content.get_by_role(
+                            "heading", name="Second page", exact=True
+                        ).wait_for()
+                        assert (
+                            report_content.locator("html").evaluate("() => location.hash") == "#3"
+                        )
                         assert (
                             report.get_by_role("link", name="Manage artifact", exact=True).evaluate(
                                 "e => getComputedStyle(e).colorScheme"
                             )
                             == "dark"
                         )
+                        report_content.get_by_role("link", name="Nested page", exact=True).click()
+                        report.wait_for_url(
+                            "**/open/pages/second%20page.html?filter=blue#detail", timeout=3000
+                        )
+                        report.reload()
+                        report_content.get_by_text("?filter=blue#detail", exact=True).wait_for()
+                        deep_link = report.url
+                        report.goto(artifact["url"])
+                        report_content.get_by_text("loaded", exact=True).wait_for()
+                        report.goto(deep_link)
+                        report_content.get_by_text("?filter=blue#detail", exact=True).wait_for()
+                        report.goto(artifact["url"])
+                        report_content.get_by_text("loaded", exact=True).wait_for()
                     before = report.locator("iframe").bounding_box()
                     report.get_by_role("button", name="Dismiss Artiport bar").click()
                     assert not band.is_visible()

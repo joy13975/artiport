@@ -42,6 +42,23 @@ def login(client):
     )
 
 
+def test_open_selects_packaged_path_and_rejects_missing_paths_without_renewing_retention(service):
+    client, token = service
+    artifact = upload(client, token).json()
+    login(client)
+    endpoint = f"/api/artifacts/{artifact['id']}/open"
+    headers = {"Origin": str(client.base_url).rstrip("/")}
+    opened = client.post(endpoint, params={"path": "assets/data.json"}, headers=headers)
+    assert opened.status_code == 200
+    assert client.get(opened.json()["view_url"]).json() == {"total": 42}
+    store = client.app.state.store
+    last_used = store.describe(artifact["id"])["last_used"]
+    store.clock = lambda: last_used + 100
+    for path in ("missing.html", "../index.html", "/index.html", "https://example.org/"):
+        assert client.post(endpoint, params={"path": path}, headers=headers).status_code == 404
+    assert store.describe(artifact["id"])["last_used"] == last_used
+
+
 @pytest.mark.parametrize(
     "portal,content",
     [

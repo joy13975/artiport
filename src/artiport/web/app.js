@@ -114,20 +114,48 @@ async function passkey(register = false) {
 }
 function showViewer(artifact, revision, view) {
   const selected = artifact.revisions.find(item => item.number === (revision || artifact.latest));
+  const initialURL = new URL(view.view_url);
+  initialURL.search = location.search;
+  initialURL.hash = location.hash;
   document.title = artifact.title;
   document.body.className = 'artifact-view';
-  document.body.innerHTML = `<nav class="artifact-band" aria-label="Artiport"><span>Artiport</span><a href="${escapeHTML(selected.details_url)}">Manage artifact</a><details class="dropdown artifact-export"><summary role="button" aria-label="Export artifact">Export <span aria-hidden="true">⌄</span></summary><div class="menu"><button data-export="download">HTML + assets (.zip)</button><button data-export="pdf">PDF (.pdf)</button><p id="export-status" role="status" hidden></p><p id="export-error" role="alert" hidden></p></div></details><button class="band-dismiss" aria-label="Dismiss Artiport bar" title="Dismiss"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 2 8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.5"/></svg></button></nav><iframe class="artifact-frame" title="${escapeHTML(artifact.title)}" sandbox="${escapeHTML(view.sandbox)}" src="${escapeHTML(view.view_url)}"></iframe>`;
+  document.body.innerHTML = `<nav class="artifact-band" aria-label="Artiport"><span>Artiport</span><a href="${escapeHTML(selected.details_url)}">Manage artifact</a><details class="dropdown artifact-export"><summary role="button" aria-label="Export artifact">Export <span aria-hidden="true">⌄</span></summary><div class="menu"><button data-export="download">HTML + assets (.zip)</button><button data-export="pdf">PDF (.pdf)</button><p id="export-status" role="status" hidden></p><p id="export-error" role="alert" hidden></p></div></details><button class="band-fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4"/></svg></button><button class="band-dismiss" aria-label="Dismiss Artiport bar" title="Dismiss"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 2 8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.5"/></svg></button></nav><p id="viewer-error" class="error" role="alert" hidden></p><iframe class="artifact-frame" title="${escapeHTML(artifact.title)}" allow="fullscreen *" sandbox="${escapeHTML(view.sandbox)}" src="${escapeHTML(initialURL.href)}"></iframe>`;
   document.querySelector('.band-dismiss').onclick = () => document.querySelector('.artifact-band').remove();
   const frame = document.querySelector('.artifact-frame');
   const packageURL = new URL(view.package_url).href;
+  const viewerPath = location.pathname.slice(0, location.pathname.indexOf('/open') + 5) + '/';
+  const syncAddress = url => history.replaceState(null, '', viewerPath + url.href.slice(packageURL.length));
+  syncAddress(initialURL);
   window.addEventListener('message', event => {
-    if (event.source !== frame.contentWindow || event.data?.type !== 'artiport-open-pdf' || !navigator.userActivation.isActive) return;
-    if (typeof event.data.url !== 'string' || !URL.canParse(event.data.url)) return;
+    if (event.source !== frame.contentWindow || typeof event.data?.url !== 'string' || !URL.canParse(event.data.url)) return;
     const url = new URL(event.data.url);
+    if (!url.href.startsWith(packageURL)) return;
+    if (event.data.type === 'artiport-location') { syncAddress(url); return; }
+    if (event.data.type !== 'artiport-open-pdf' || !navigator.userActivation.isActive) return;
     const path = url.pathname.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-    if (!url.href.startsWith(packageURL) || !/\.pdf$/i.test(path)) return;
+    if (!/\.pdf$/i.test(path)) return;
     window.open(url.href, '_blank', 'noopener');
   });
+  const fullscreen = document.querySelector('.band-fullscreen');
+  const updateFullscreen = () => {
+    const active = Boolean(document.fullscreenElement);
+    fullscreen.disabled = !document.fullscreenEnabled;
+    fullscreen.setAttribute('aria-pressed', String(active));
+    fullscreen.setAttribute('aria-label', active ? 'Exit fullscreen' : 'Enter fullscreen');
+    fullscreen.title = fullscreen.disabled ? 'Fullscreen is unavailable in this browser' : fullscreen.getAttribute('aria-label');
+  };
+  fullscreen.onclick = async () => {
+    $('viewer-error').hidden = true;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch (error) {
+      $('viewer-error').textContent = `Could not change fullscreen: ${error.message}`;
+      $('viewer-error').hidden = false;
+    }
+  };
+  document.addEventListener('fullscreenchange', updateFullscreen);
+  updateFullscreen();
   const menu = document.querySelector('.artifact-export');
   window.addEventListener('blur', () => menu.open = false);
   document.querySelectorAll('[data-export]').forEach(button => button.onclick = async () => {
@@ -168,14 +196,16 @@ async function start() {
     $('passkey-login').disabled = !status.initialized || !status.passkeys;
     return;
   }
-  const match = location.pathname.match(/^\/a\/([a-f0-9]+)(?:\/r\/(\d+))?(\/open)?\/?$/);
+  const match = location.pathname.match(/^\/a\/([a-f0-9]+)(?:\/r\/(\d+))?(\/open(?:\/(.*))?)?\/?$/);
   if (match) {
     const revision = match[2] ? Number(match[2]) : undefined;
     if (match[3]) {
       const artifact = await api(`/api/artifacts/${match[1]}`);
       if (artifact.state === 'active') {
         const selected = revision || artifact.latest;
-        const view = await api(`/api/artifacts/${match[1]}/open?revision=${selected}`, {method:'POST'});
+        const params = new URLSearchParams({revision:selected});
+        if (match[4]) params.set('path', decodeURIComponent(match[4]));
+        const view = await api(`/api/artifacts/${match[1]}/open?${params}`, {method:'POST'});
         showViewer(artifact, selected, view);
         return;
       }

@@ -77,6 +77,15 @@ Create and keep the request ID before the first upload when a retry may be neede
 The returned URL is a stable direct-view entry point, not a temporary view URL.
 Revision URLs select immutable content. The display adds a dismissible Artiport
 band linking to management; stored originals and downloads are unchanged.
+The band includes native fullscreen for the whole viewer where the browser
+supports it. Artifact authors do not need to implement presentation fullscreen.
+Page navigation and URL fragments automatically update the stable portal address:
+`/a/ID/open/pages/summary.html?view=compact#section` reopens that packaged page;
+`/a/ID/r/REVISION/open/...` pins its revision. Existing `/open` links still work.
+Use URL fragments for slide/section state that must survive refresh. Ordinary
+page loads, hash changes and successful History API updates are mirrored;
+unsaved form or JavaScript-only state without a URL is not restored. Never share
+the temporary `/v/TOKEN/` address used internally by the viewer.
 Check the rendered result and any interactions before presenting it as complete.
 Agent task tokens authenticate the CLI/API; they do not sign a browser into the
 human account. If your browser is signed out, use inspect/download with your own

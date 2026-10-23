@@ -281,11 +281,15 @@ def create_app(settings=None, clock=None):
     def open_artifact(
         artifact_id: str,
         revision: int | None = Query(None, ge=1),
+        path: str | None = None,
         who=Depends(browser),
     ):
         with store.transaction() as db:
             artifact = store._artifact(db, artifact_id)
             rev = store._revision(db, artifact, revision)
+            path = rev["entry"] if path is None else path
+            if path not in rev["files"]:
+                raise Problem(404, "FILE_NOT_FOUND", "Artifact asset not found")
         store.open(artifact_id)
         token = secrets.token_urlsafe(32)
         with store.transaction() as db:
@@ -300,7 +304,7 @@ def create_app(settings=None, clock=None):
                     store.clock() + settings.session_seconds,
                 ),
             )
-        path = quote(rev["entry"], safe="/")
+        path = quote(path, safe="/")
         package_url = f"{settings.content_origin}/v/{token}/"
         return {
             "view_url": f"{package_url}{path}",

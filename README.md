@@ -66,9 +66,12 @@ workflow works with other agents through Artiport's shared skill, CLI and HTTP A
 
 *An interactive report opened from an agent's link. Screenshots use sample data.*
 
-Each artifact opens in its own tab. A thin, dismissible Artiport strip lets you
-return to management or export the saved revision as a ZIP or PDF. The artifact
-keeps its own layout and interactions.
+Each artifact opens in its own tab. A thin, dismissible Artiport strip provides
+management, native fullscreen and ZIP/PDF export. Fullscreen works at the viewer
+level, so reports do not need their own controls; browser support is required.
+The address follows the artifact's page, query and fragment, so refreshing or
+sharing that address reopens the same page. The artifact keeps its own layout
+and interactions.
 
 ## Find it again later
 
