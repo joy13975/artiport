@@ -69,6 +69,7 @@ workflow works with other agents through Artiport's shared skill, CLI and HTTP A
 Each artifact opens in its own tab. A thin, dismissible Artiport strip provides
 management, native fullscreen and ZIP/PDF export. Fullscreen works at the viewer
 level, so reports do not need their own controls; browser support is required.
+The strip hides in fullscreen. Press Escape or use the browser's exit control to return.
 The address follows the artifact's page, query and fragment, so refreshing or
 sharing that address reopens the same page. The artifact keeps its own layout
 and interactions.

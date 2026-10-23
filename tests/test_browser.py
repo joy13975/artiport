@@ -378,15 +378,27 @@ def test_browser_assets_reload_and_passkey_signin(tmp_path, engine, scenario, re
                     if scenario == "standard" and engine == "chromium":
                         report.get_by_role("button", name="Enter fullscreen", exact=True).click()
                         report.locator("html:fullscreen").wait_for()
-                        report.get_by_role("button", name="Exit fullscreen", exact=True).click()
+                        band = report.get_by_role("navigation", name="Artiport", exact=True)
+                        band.wait_for(state="hidden", timeout=3000)
+                        assert report.locator("iframe").bounding_box()["height"] == report.evaluate(
+                            "innerHeight"
+                        )
+                        report.evaluate("document.exitFullscreen()")
                         report.locator("html:fullscreen").wait_for(state="detached")
+                        band.wait_for(state="visible", timeout=3000)
                         entry_url = report.url
                         report.goto(entry_url.rsplit("/", 1)[0] + "/chart.svg")
                         report.frame_locator("iframe").locator("svg").wait_for()
                         report.get_by_role("button", name="Enter fullscreen", exact=True).click()
                         report.locator("html:fullscreen").wait_for()
-                        report.get_by_role("button", name="Exit fullscreen", exact=True).click()
+                        band = report.get_by_role("navigation", name="Artiport", exact=True)
+                        band.wait_for(state="hidden", timeout=3000)
+                        assert report.locator("iframe").bounding_box()["height"] == report.evaluate(
+                            "innerHeight"
+                        )
+                        report.evaluate("document.exitFullscreen()")
                         report.locator("html:fullscreen").wait_for(state="detached")
+                        band.wait_for(state="visible", timeout=3000)
                         report.goto(entry_url)
                         report_content.get_by_text("loaded", exact=True).wait_for()
                         view_url = report.locator("iframe").get_attribute("src")
