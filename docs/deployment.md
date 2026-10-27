@@ -134,6 +134,8 @@ The band's Export menu downloads the viewed revision as original HTML with its
 assets in a ZIP, or as a rendered PDF without the band. PDF uses the saved
 revision's entry page and initial state, with print CSS; live form selections and
 unsaved interactions are not captured. Scrollable tables and code wrap for paper.
+Exports include paper margins by default. An artifact's `@page` rules take
+precedence, including custom paper sizes and intentional full-bleed layouts.
 Chromium runs only during PDF export,
 one export at a time, from a request-private snapshot of the packaged assets. Exports
 do not renew retention or change stored files. Docker includes the PDF runtime;

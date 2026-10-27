@@ -89,7 +89,10 @@ async def render_pdf(package, entry):
                 for frame in page.frames:
                     await frame.evaluate(PRINT_LAYOUT)
                 output = await page.pdf(
-                    format="A4", print_background=True, prefer_css_page_size=True
+                    format="A4",
+                    margin={edge: "12mm" for edge in ("top", "right", "bottom", "left")},
+                    print_background=True,
+                    prefer_css_page_size=True,
                 )
                 if failures:
                     raise Problem(422, "EXPORT_FAILED", failures[0])

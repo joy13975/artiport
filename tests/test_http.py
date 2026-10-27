@@ -268,6 +268,57 @@ def test_retrying_publish_does_not_duplicate_and_reusing_id_for_other_content_fa
     assert client.get("/api/artifacts", headers=headers).json()["total"] == 1
 
 
+@pytest.mark.parametrize("author_margin", [None, 0, 20])
+def test_pdf_has_paper_margins_and_preserves_author_page_rules(service, author_margin):
+    client, token = service
+    page_rule = (
+        "" if author_margin is None else f"@page{{size:180mm 240mm;margin:{author_margin}mm}}"
+    )
+    artifact = upload(
+        client,
+        token,
+        f"<style>{page_rule}body{{margin:0;font:12px monospace}}</style>"
+        '<div>Left edge</div><div style="text-align:right">R</div>'
+        '<div style="position:fixed;bottom:0">Bottom edge</div>',
+    ).json()
+    response = client.get(
+        f"/api/artifacts/{artifact['id']}/pdf",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200, response.text[:500] if response.status_code != 200 else ""
+    pdf = PdfReader(io.BytesIO(response.content))
+    assert len(pdf.pages) == 1
+    page = pdf.pages[0]
+    positions = {}
+
+    def position(text, cm, tm, font, size):
+        if text.strip():
+            positions[text.strip()] = (
+                tm[4] * cm[0] + tm[5] * cm[2] + cm[4],
+                tm[4] * cm[1] + tm[5] * cm[3] + cm[5],
+            )
+
+    page.extract_text(visitor_text=position)
+    left, top = positions["Left edge"]
+    edges = (
+        left,
+        float(page.mediabox.height) - top,
+        float(page.mediabox.width) - positions["R"][0],
+        positions["Bottom edge"][1],
+    )
+    if author_margin is None:
+        assert min(edges) >= 24
+        assert max(edges) <= 60
+    else:
+        assert left == pytest.approx(author_margin * 72 / 25.4, abs=1)
+        assert all(
+            author_margin * 72 / 25.4 - 1 <= edge <= author_margin * 72 / 25.4 + 12
+            for edge in edges
+        )
+        assert float(page.mediabox.width) == pytest.approx(180 * 72 / 25.4, abs=1)
+        assert float(page.mediabox.height) == pytest.approx(240 * 72 / 25.4, abs=1)
+
+
 def test_pdf_exports_saved_revision_with_scripts_assets_and_print_styles(service):
     client, token = service
     package = io.BytesIO()
