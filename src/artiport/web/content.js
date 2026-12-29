@@ -10,7 +10,6 @@ if (window.parent !== window) {
     };
   }
 }
-const packageURL = location.href.split('/', 5).join('/') + '/';
 window.addEventListener('click', event => {
   if (window.parent === window) return;
   const link = event.target.closest?.('a[href]');
@@ -19,6 +18,7 @@ window.addEventListener('click', event => {
   if (!URL.canParse(href, document.baseURI)) return;
   const url = new URL(href, document.baseURI);
   if (!['http:', 'https:'].includes(url.protocol)) return;
+  const packageURL = location.href.split('/', 5).join('/') + '/';
   const path = url.pathname.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
   // The portal frame can show only this package's pages, and a sandboxed frame cannot show PDFs.
   if (!url.href.startsWith(packageURL) || /\.pdf$/i.test(path)) link.setAttribute('target', '_blank');
