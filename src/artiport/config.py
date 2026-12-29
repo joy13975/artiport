@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-CONTENT_SANDBOX = "allow-scripts allow-downloads"
+CONTENT_SANDBOX = "allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox"
 
 
 def content_headers(package_url):
