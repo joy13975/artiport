@@ -148,12 +148,15 @@ main{padding:24px 20px 48px}
 
 .artifact-view{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
 .artifact-band{box-sizing:border-box;flex:none;display:flex;align-items:center;gap:16px;height:32px;padding:0 10px 0 14px;background:var(--surface);color:var(--ink);border-bottom:1px solid var(--line);font-size:12px}
+:root:fullscreen .artifact-band{display:none}
 .artifact-band>span{font-weight:650;letter-spacing:-.02em}
-.artifact-band .band-dismiss{margin-left:auto;display:grid;place-items:center;width:28px;height:28px;min-height:0;padding:0;border:0;background:transparent;color:var(--muted)}
-.artifact-band .band-dismiss:hover{background:var(--hover)}
+.artifact-band .band-fullscreen,.artifact-band .band-dismiss{display:grid;place-items:center;width:28px;height:28px;min-height:0;padding:0;border:0;background:transparent;color:var(--muted)}
+.artifact-band .band-fullscreen{margin-left:auto}
+.artifact-band .band-fullscreen:hover,.artifact-band .band-dismiss:hover{background:var(--hover)}
 .artifact-export>summary{min-height:28px;padding:2px 6px;font-size:12px;border:0;background:transparent}
 .artifact-export .menu{left:0;right:auto;max-width:calc(100vw - 32px);width:228px}
 .artifact-export .menu p{font-size:12px;margin:8px 12px;overflow-wrap:anywhere}
 #export-error{color:var(--error-ink)}
 @media(max-width:400px){.artifact-band{gap:10px;padding-left:10px}.artifact-export .menu{left:auto;right:0}}
 .artifact-frame{display:block;flex:1;min-height:0;width:100%;border:0}
+.readonly :is(#settings-button, #publish-help, #revive-artifact, #copy-artifact, #pin-artifact, #archive-artifact, #delete-artifact) { display: none; }

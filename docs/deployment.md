@@ -134,6 +134,8 @@ The band's Export menu downloads the viewed revision as original HTML with its
 assets in a ZIP, or as a rendered PDF without the band. PDF uses the saved
 revision's entry page and initial state, with print CSS; live form selections and
 unsaved interactions are not captured. Scrollable tables and code wrap for paper.
+Exports include paper margins by default. An artifact's `@page` rules take
+precedence, including custom paper sizes and intentional full-bleed layouts.
 Chromium runs only during PDF export,
 one export at a time, from a request-private snapshot of the packaged assets. Exports
 do not renew retention or change stored files. Docker includes the PDF runtime;
@@ -174,3 +176,20 @@ both browsers with `uv run playwright install chromium webkit`. It checks relati
 band, theme persistence, interaction, reloading,
 and passkey registration/sign-in using an isolated virtual authenticator. It
 does not enroll a usable human passkey. No tests inspect implementation text.
+
+## Agent browser access
+
+An enrolled Ed25519 key signs a browser in read-only, without a passkey. The
+private key stays in the client's macOS Keychain; the server stores the public key.
+Enroll once per client machine:
+
+```sh
+artiport key create     # prints public_key; uses the URL in client.json
+docker compose exec artiport /app/.venv/bin/artiport admin key add PUBLIC_KEY --name laptop
+```
+
+Then `artiport browse [ID[@REVISION]]` prints a single-use sign-in link.
+`admin key list` shows enrolled keys; `admin key remove PUBLIC_KEY` revokes a key
+and ends its sessions. Every enrolled key can read every artifact. Keychain
+encrypts the key at rest, but processes running as the same user can read it.
+

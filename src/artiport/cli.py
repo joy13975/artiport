@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 import uvicorn
 
+from artiport import viewer_key
 from artiport.auth import Auth
 from artiport.config import Settings, validate_origin
 from artiport.store import Problem, Store
@@ -35,6 +36,42 @@ def pack(directory):
     return output.getvalue()
 
 
+def client_config():
+    path = Path(os.environ.get("ARTIPORT_CONFIG", "~/.config/artiport/client.json")).expanduser()
+    return json.loads(path.read_text())
+
+
+def viewer_url(args):
+    if args.session:
+        url = json.loads(args.session.read_text())["url"]
+    else:
+        url = args.url or os.environ.get("ARTIPORT_URL") or client_config()["url"]
+    url = url.rstrip("/")
+    validate_origin(url)
+    return url
+
+
+def browse(url, artifact):
+    key = viewer_key.load(url)
+    if key is None:
+        raise ValueError(f"No viewer key for {url}; run artiport key create and enroll it")
+    with httpx.Client(base_url=url, timeout=30) as client:
+        challenge = client.post(viewer_key.CHALLENGE_PATH)
+        challenge.raise_for_status()
+        challenge = challenge.json()
+        response = client.post(
+            viewer_key.VERIFY_PATH,
+            json={
+                "challenge_id": challenge["challenge_id"],
+                "public_key": viewer_key.public_hex(key),
+                "signature": key.sign(viewer_key.message(url, challenge["challenge"])).hex(),
+                "artifact": artifact,
+            },
+        )
+        response.raise_for_status()
+        return response.json()
+
+
 def parser():
     root = argparse.ArgumentParser(
         description="Artiport: publish static artifacts from any harness"
@@ -55,6 +92,12 @@ def parser():
         "connect", help="Create a new task session using operator configuration"
     )
     connect.add_argument("--name", required=True, help="Short task label; a unique suffix is added")
+    key = sub.add_parser("key", help="Manage this machine's viewer key in macOS Keychain")
+    key.add_subparsers(dest="action", required=True).add_parser(
+        "create", help="Create the key if missing and print its public half"
+    )
+    view = sub.add_parser("browse", help="Print a one-time link that signs a browser in read-only")
+    view.add_argument("artifact", nargs="?", help="ID, optionally followed by @revision")
     serve = sub.add_parser("serve")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
@@ -71,6 +114,12 @@ def parser():
     token.add_argument("owner")
     token.add_argument("--scope", choices=["read", "write"], default="write")
     commands.add_parser("gc")
+    keys = commands.add_parser("key").add_subparsers(dest="key_action", required=True)
+    add = keys.add_parser("add")
+    add.add_argument("public_key")
+    add.add_argument("--name", required=True)
+    keys.add_parser("remove").add_argument("public_key")
+    keys.add_parser("list")
     listing = sub.add_parser("list")
     listing.add_argument("--query", default="")
     listing.add_argument("--state", choices=["active", "dormant", "archived"])
@@ -118,10 +167,7 @@ def main():
                 raise ValueError("connect requires --session PATH before the command")
             if args.session.exists():
                 raise ValueError("Session already exists; reuse it without running connect again")
-            config_path = Path(
-                os.environ.get("ARTIPORT_CONFIG", "~/.config/artiport/client.json")
-            ).expanduser()
-            config = json.loads(config_path.read_text())
+            config = client_config()
             url = config["url"]
             validate_origin(url)
             owner = f"{args.name}-{uuid.uuid4().hex}"
@@ -147,6 +193,14 @@ def main():
             ) as out:
                 json.dump(credentials, out)
             print(json.dumps({"session": str(args.session), "owner": owner, "url": url}))
+            return
+        if args.command == "key":
+            url = viewer_url(args)
+            public_key = viewer_key.public_hex(viewer_key.create(url))
+            print(json.dumps({"url": url, "public_key": public_key}))
+            return
+        if args.command == "browse":
+            print(json.dumps(browse(viewer_url(args), args.artifact)))
             return
         if args.command in {"serve", "renderer"}:
             if args.command == "serve":
@@ -177,6 +231,13 @@ def main():
                         raise ValueError("Passwords did not match")
                 Auth(store).initialize(password)
                 result = {"initialized": True}
+            elif args.action == "key":
+                auth = Auth(store)
+                if args.key_action == "add":
+                    auth.add_key(args.public_key, args.name)
+                elif args.key_action == "remove":
+                    auth.remove_key(args.public_key)
+                result = {"keys": auth.keys()}
             elif args.action == "token":
                 result = {
                     "owner": args.owner,

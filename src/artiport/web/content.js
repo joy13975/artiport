@@ -1,3 +1,15 @@
+if (window.parent !== window) {
+  const reportLocation = () => window.parent.postMessage({type:'artiport-location', url:location.href}, '*');
+  for (const type of ['DOMContentLoaded', 'pageshow', 'hashchange', 'popstate']) window.addEventListener(type, reportLocation);
+  for (const method of ['pushState', 'replaceState']) {
+    const original = history[method];
+    history[method] = function(...args) {
+      const result = original.apply(this, args);
+      reportLocation();
+      return result;
+    };
+  }
+}
 window.addEventListener('message', event => {
   if (window.parent === window || event.data?.type !== 'artiport-open-pdf') return;
   if (!Array.from(window.frames).includes(event.source)) return;
