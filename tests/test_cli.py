@@ -211,3 +211,84 @@ def test_task_sessions_publish_revise_and_copy_without_exposing_credentials(tmp_
             finally:
                 server.terminate()
                 server.wait(timeout=5)
+
+
+def test_browse_signs_in_with_the_keychain_key_without_printing_it(tmp_path):
+    keychain = tmp_path / "keychain"
+    fake = tmp_path / "bin" / "security"
+    fake.parent.mkdir()
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, shlex, sys\n"
+        f"store = pathlib.Path({str(keychain)!r})\n"
+        "if sys.argv[1:] == ['-i']:\n"
+        "    words = shlex.split(sys.stdin.read())\n"
+        "    store.write_text(words[words.index('-w') + 1])\n"
+        "elif store.exists():\n"
+        "    print(store.read_text())\n"
+        "else:\n"
+        "    sys.exit(44)\n"
+    )
+    fake.chmod(0o755)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        origin = f"http://localhost:{listener.getsockname()[1]}"
+        env = {
+            **os.environ,
+            "PATH": f"{fake.parent}{os.pathsep}{os.environ['PATH']}",
+            "ARTIPORT_DATA": str(tmp_path),
+            "ARTIPORT_ORIGIN": origin,
+            "ARTIPORT_CONTENT_ORIGIN": origin.replace("localhost", "127.0.0.1"),
+        }
+
+        def cli(*args):
+            return subprocess.run(
+                [sys.executable, "-m", "artiport.cli", "--url", origin, *args],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+
+        missing = cli("browse")
+        assert missing.returncode != 0
+        created = cli("key", "create")
+        assert created.returncode == 0, created.stderr
+        public = json.loads(created.stdout)["public_key"]
+        assert json.loads(cli("key", "create").stdout)["public_key"] == public
+        assert cli("admin", "key", "add", public, "--name", "test").returncode == 0
+        with (tmp_path / "server.log").open("w") as log:
+            server = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "uvicorn",
+                    "artiport.server:create_app",
+                    "--factory",
+                    "--fd",
+                    str(listener.fileno()),
+                ],
+                env=env,
+                pass_fds=(listener.fileno(),),
+                stdout=log,
+                stderr=log,
+            )
+        try:
+            for _ in range(200):
+                try:
+                    if httpx.get(origin + "/health", timeout=0.1).status_code == 200:
+                        break
+                except httpx.TransportError:
+                    time.sleep(0.02)
+            browsed = cli("browse")
+            assert browsed.returncode == 0, browsed.stderr
+            with httpx.Client(base_url=origin) as browser:
+                assert browser.get(json.loads(browsed.stdout)["url"]).status_code == 303
+                assert browser.get("/api/artifacts").status_code == 200
+            private = keychain.read_text().strip()
+            for result in (created, browsed):
+                assert private not in result.stdout + result.stderr
+        finally:
+            server.terminate()
+            server.wait(timeout=5)

@@ -87,12 +87,26 @@ page loads, hash changes and successful History API updates are mirrored;
 unsaved form or JavaScript-only state without a URL is not restored. Never share
 the temporary `/v/TOKEN/` address used internally by the viewer.
 Check the rendered result and any interactions before presenting it as complete.
-Agent task tokens authenticate the CLI/API; they do not sign a browser into the
-human account. If your browser is signed out, use inspect/download with your own
-session and render the downloaded package on a local HTTP server for validation.
-Do not wait on a passkey prompt without a person present, enroll test passkeys,
-or borrow human recovery credentials. Distinguish that local rendering check
-from a check of the signed-in live viewer.
+Agent task tokens authenticate the CLI/API; they do not sign a browser in. To
+view the live portal, see "View in a browser" below. Do not wait on a passkey
+prompt, enroll test passkeys, or borrow human recovery credentials.
+
+## View in a browser
+
+```
+artiport browse ARTIFACT
+```
+
+Open the returned `url` in your browser right away; it works once and expires
+quickly. It signs that browser in read-only for a short session and lands on the
+artifact (omit the ID for the library). Run `browse` again when the session ends. Views do not renew retention, and dormant or archived
+artifacts cannot be viewed this way. The link is a credential: do not share,
+publish or commit it, and never give it to the user in place of the canonical URL.
+
+`browse` signs with this machine's viewer key from macOS Keychain. If none is
+enrolled, the command fails: report that to the user. Enrolling is an operator
+action; see the deployment documentation. Without a key, use inspect/download
+and render the package on a local HTTP server, and say that the check was local.
 
 ## Read back and update your work
 

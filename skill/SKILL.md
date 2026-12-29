@@ -1,6 +1,6 @@
 ---
 name: artiport
-description: Publish, read back, revise, archive, revive, and delete static web artifacts in Artiport. Use when Artiport is the destination for reports, visualizations, or frontend mocks; backend apps are outside this service.
+description: Publish, read back, view in a browser, revise, archive, revive, and delete static web artifacts in Artiport. Use when opening an Artiport link or its sign-in page, or when Artiport is the destination for reports, visualizations, or frontend mocks; backend apps are outside this service.
 ---
 
 Use Artiport as the canonical home for static web deliverables when configured by the operator.
@@ -20,6 +20,12 @@ Do not borrow another task's session or bypass a permission error with admin acc
 
 Publish the completed output, inspect the receipt, and check the rendered result
 and any interactions. A successful upload alone does not prove a working report.
+
+## Viewing in a browser
+
+Never use the passkey or recovery password. Run `artiport browse ID` and open the
+returned one-time link; it signs your browser in read-only. No task session is
+needed. The contract's "View in a browser" section has the limits.
 
 ## Existing artifacts
 

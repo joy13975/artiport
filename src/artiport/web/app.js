@@ -191,6 +191,7 @@ async function start() {
   const status = await api('/api/auth/status');
   $('login').hidden = status.authenticated;
   $('account').hidden = !status.authenticated;
+  document.documentElement.classList.toggle('readonly', status.readonly);
   if (!status.authenticated) {
     $('login-help').textContent = !status.initialized ? 'Server setup is incomplete. An operator must initialize the recovery password.' : !status.passkeys ? 'Use your recovery password, then add a passkey in Settings.' : 'Use a registered passkey to sign in.';
     $('passkey-login').disabled = !status.initialized || !status.passkeys;

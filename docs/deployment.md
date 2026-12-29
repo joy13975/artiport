@@ -176,3 +176,20 @@ both browsers with `uv run playwright install chromium webkit`. It checks relati
 band, theme persistence, interaction, reloading,
 and passkey registration/sign-in using an isolated virtual authenticator. It
 does not enroll a usable human passkey. No tests inspect implementation text.
+
+## Agent browser access
+
+An enrolled Ed25519 key signs a browser in read-only, without a passkey. The
+private key stays in the client's macOS Keychain; the server stores the public key.
+Enroll once per client machine:
+
+```sh
+artiport key create     # prints public_key; uses the URL in client.json
+docker compose exec artiport /app/.venv/bin/artiport admin key add PUBLIC_KEY --name laptop
+```
+
+Then `artiport browse [ID[@REVISION]]` prints a single-use sign-in link.
+`admin key list` shows enrolled keys; `admin key remove PUBLIC_KEY` revokes a key
+and ends its sessions. Every enrolled key can read every artifact. Keychain
+encrypts the key at rest, but processes running as the same user can read it.
+

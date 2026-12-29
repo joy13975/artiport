@@ -159,3 +159,4 @@ main{padding:24px 20px 48px}
 #export-error{color:var(--error-ink)}
 @media(max-width:400px){.artifact-band{gap:10px;padding-left:10px}.artifact-export .menu{left:auto;right:0}}
 .artifact-frame{display:block;flex:1;min-height:0;width:100%;border:0}
+.readonly :is(#settings-button, #publish-help, #revive-artifact, #copy-artifact, #pin-artifact, #archive-artifact, #delete-artifact) { display: none; }

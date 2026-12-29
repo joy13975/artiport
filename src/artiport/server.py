@@ -8,16 +8,24 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import Depends, FastAPI, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from artiport.auth import Auth, digest
+from artiport.auth import VIEWER_SECONDS, Auth, digest
 from artiport.config import CONTENT_SANDBOX, Settings, content_headers
 from artiport.content import navigation_offset
-from artiport.store import Problem, Store
+from artiport.store import VIEW_SUFFIX, Problem, Store
+from artiport.viewer_key import CHALLENGE_PATH, VERIFY_PATH
 
 LOGGER = logging.getLogger("artiport")
+ARTIFACT_REF = r"^[a-f0-9]{32}(@[1-9][0-9]{0,8})?$"
 
 
 class Login(BaseModel):
@@ -28,6 +36,13 @@ class Credential(BaseModel):
     challenge_id: str = Field(max_length=128)
     credential: dict
     name: str = Field(default="Passkey", max_length=100)
+
+
+class KeyLogin(BaseModel):
+    challenge_id: str = Field(max_length=128)
+    public_key: str = Field(max_length=64)
+    signature: str = Field(max_length=128)
+    artifact: str | None = Field(default=None, pattern=ARTIFACT_REF)
 
 
 class TokenInput(BaseModel):
@@ -105,6 +120,8 @@ def create_app(settings=None, clock=None):
             request.method not in {"GET", "HEAD", "OPTIONS"}
             and not request.headers.get("authorization", "").startswith("Bearer ")
             and request.headers.get("origin") != settings.origin
+            # The CLI calls these without a browser; the signature is the credential.
+            and request.url.path not in {CHALLENGE_PATH, VERIFY_PATH}
         ):
             return JSONResponse({"error": {"message": "Request origin rejected"}}, status_code=403)
         response = await call_next(request)
@@ -123,7 +140,16 @@ def create_app(settings=None, clock=None):
         header = request.headers.get("authorization", "")
         if header.startswith("Bearer "):
             return store.identity(header.removeprefix("Bearer "))
-        return auth.session(request.cookies.get(auth.cookie))
+        return signed_in(request)
+
+    def signed_in(request: Request):
+        """A human session, or else an agent's read-only viewer session."""
+        try:
+            return auth.session(request.cookies.get(auth.cookie))
+        except Problem:
+            if auth.viewer_cookie not in request.cookies:
+                raise
+            return auth.viewer(request.cookies[auth.viewer_cookie])
 
     def browser(request: Request):
         return auth.session(request.cookies.get(auth.cookie))
@@ -135,14 +161,14 @@ def create_app(settings=None, clock=None):
             )
         return who
 
-    def set_session(response, token):
+    def set_session(response, token, cookie=auth.cookie, seconds=settings.session_seconds):
         response.set_cookie(
-            auth.cookie,
+            cookie,
             token,
             httponly=True,
             samesite="strict",
             secure=settings.origin.startswith("https:"),
-            max_age=settings.session_seconds,
+            max_age=seconds,
         )
         return response
 
@@ -158,15 +184,18 @@ def create_app(settings=None, clock=None):
         with store.transaction() as db:
             initialized = bool(db.execute("SELECT 1 FROM settings WHERE key='password'").fetchone())
             passkeys = db.execute("SELECT count(*) FROM passkeys").fetchone()[0]
-        authenticated = False
-        if request.cookies.get(auth.cookie):
-            try:
-                auth.session(request.cookies[auth.cookie])
-                authenticated = True
-            except Problem as error:
-                if error.status != 401:
-                    raise
-        return {"initialized": initialized, "authenticated": authenticated, "passkeys": passkeys}
+        try:
+            who = signed_in(request)
+        except Problem as error:
+            if error.status != 401:
+                raise
+            who = None
+        return {
+            "initialized": initialized,
+            "authenticated": who is not None,
+            "readonly": who is not None and who["scope"] == "read",
+            "passkeys": passkeys,
+        }
 
     @app.post("/api/auth/password")
     def password(data: Login, request: Request):
@@ -174,11 +203,43 @@ def create_app(settings=None, clock=None):
         return set_session(JSONResponse({"ok": True}), token)
 
     @app.post("/api/auth/logout")
-    def logout(request: Request, who=Depends(browser)):
-        auth.logout(request.cookies[auth.cookie])
+    def logout(request: Request, who=Depends(signed_in)):
         response = JSONResponse({"ok": True})
-        response.delete_cookie(auth.cookie)
+        if who["scope"] == "admin":
+            auth.logout(request.cookies[auth.cookie])
+            response.delete_cookie(auth.cookie)
+        else:
+            auth.logout_viewer(request.cookies[auth.viewer_cookie])
+            response.delete_cookie(auth.viewer_cookie)
         return response
+
+    @app.post(CHALLENGE_PATH)
+    def key_challenge():
+        return auth.key_challenge()
+
+    @app.post(VERIFY_PATH)
+    def key_verify(data: KeyLogin):
+        ticket = auth.key_ticket(data.challenge_id, data.public_key, data.signature)
+        url = f"{settings.origin}/api/auth/key/enter?ticket={ticket}"
+        if data.artifact:
+            url += f"&artifact={quote(data.artifact)}"
+        return {"url": url}
+
+    @app.get("/api/auth/key/enter")
+    def key_enter(
+        ticket: str = Query(max_length=128),
+        artifact: str | None = Query(None, pattern=ARTIFACT_REF),
+    ):
+        target = "/"
+        if artifact:
+            artifact_id, _, revision = artifact.partition("@")
+            target = f"/a/{artifact_id}" + (f"/r/{revision}" if revision else "") + VIEW_SUFFIX
+        return set_session(
+            RedirectResponse(target, status_code=303),
+            auth.redeem(ticket),
+            auth.viewer_cookie,
+            VIEWER_SECONDS,
+        )
 
     @app.post("/api/auth/passkey/options")
     def passkey_options():
@@ -282,15 +343,18 @@ def create_app(settings=None, clock=None):
         artifact_id: str,
         revision: int | None = Query(None, ge=1),
         path: str | None = None,
-        who=Depends(browser),
+        who=Depends(signed_in),
     ):
         with store.transaction() as db:
-            artifact = store._artifact(db, artifact_id)
+            # Only a human's deliberate open renews retention.
+            find = store._artifact if who["scope"] == "admin" else store._serving
+            artifact = find(db, artifact_id)
             rev = store._revision(db, artifact, revision)
             path = rev["entry"] if path is None else path
             if path not in rev["files"]:
                 raise Problem(404, "FILE_NOT_FOUND", "Artifact asset not found")
-        store.open(artifact_id)
+        if who["scope"] == "admin":
+            store.open(artifact_id)
         token = secrets.token_urlsafe(32)
         with store.transaction() as db:
             db.execute("DELETE FROM views WHERE expires<=?", (store.clock(),))
@@ -316,7 +380,8 @@ def create_app(settings=None, clock=None):
     def content(token: str, path: str):
         with store.transaction() as db:
             view = db.execute(
-                "SELECT v.* FROM views v JOIN sessions s ON s.hash=v.session_hash "
+                "SELECT v.* FROM views v JOIN (SELECT hash, expires FROM sessions UNION ALL "
+                "SELECT hash, expires FROM viewer_sessions) s ON s.hash=v.session_hash "
                 "WHERE v.token=? AND v.expires>? AND s.expires>?",
                 (digest(token), store.clock(), store.clock()),
             ).fetchone()

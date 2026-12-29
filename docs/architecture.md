@@ -41,7 +41,9 @@ not unsaved browser interactions. Export must not alter originals or renew reten
 
 Browser sign-in is passkey-first with explicit recovery-password access. A canceled
 passkey prompt must not automatically downgrade authentication. Agent task tokens
-authenticate the API separately from the human browser session. Strong defenses
+authenticate the API separately from the human browser session. Enrolled viewer
+keys grant agents a short, read-only browser session that never renews retention;
+it uses its own cookie so it cannot replace a human session. Strong defenses
 against agents that already possess the operator's master credentials are deferred.
 
 ## Retention and storage compatibility
