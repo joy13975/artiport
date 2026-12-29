@@ -162,10 +162,11 @@ that clock. Pinned artifacts are exempt from automatic GC; explicit archive or
 delete still applies. Pin/unpin is available in management, not the CLI.
 
 Files run in a browser sandbox with scripts enabled and relative assets supported.
-In packaged HTML pages served by Artiport, link to PDFs normally
-(`<a href="report.pdf">PDF</a>`); Artiport opens them in a separate tab. Keep
-both files in the package. Generated `srcdoc`, data, and blob documents do not
-receive Artiport's navigation helper.
+In packaged HTML pages served by Artiport, link to websites, other artifacts and
+packaged PDFs normally (`<a href="report.pdf">PDF</a>`); Artiport opens them in a
+separate tab. Keep linked PDFs in the package. Generated `srcdoc`, data, and
+blob documents do not receive Artiport's navigation helper; use
+`target="_blank"` on their links.
 External CDN dependencies, backend APIs, service workers and origin-based browser
 storage are outside v1. Package libraries and data locally. Use document-relative
 asset URLs rather than site-root paths. Browser views are temporary capabilities;

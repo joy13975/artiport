@@ -66,6 +66,11 @@ def test_browser_assets_reload_and_passkey_signin(tmp_path, engine, scenario, re
                     + html
                     + '<label for="report-filter">Filter report</label><input id="report-filter">'
                     '<button id="fullscreen">Full screen</button>'
+                    '<a href="https://source.example/report">External source</a>'
+                    '<svg width="150" height="40"><a href="https://source.example/report">'
+                    '<text y="20">Diagram source</text></a></svg>'
+                    f'<a href="{settings.origin}/">Artifact library</a>'
+                    '<button id="source">Script source</button>'
                     '<img alt="Wide chart" src="chart.svg" width="1600" height="200">'
                     '<iframe title="Embedded preview" width="1600" height="120" '
                     'src="embedded.html"></iframe>'
@@ -130,6 +135,8 @@ def test_browser_assets_reload_and_passkey_signin(tmp_path, engine, scenario, re
                 "const fullscreen=document.querySelector('#fullscreen');"
                 "if(fullscreen) fullscreen.onclick=()=>document.fullscreenElement?"
                 "document.exitFullscreen():document.documentElement.requestFullscreen();"
+                "const source=document.querySelector('#source');"
+                "if(source) source.onclick=()=>window.open('https://source.example/report');"
                 "if(document.querySelector('#top')) document.querySelector('#top').onclick="
                 "e=>e.target.textContent='Top control worked';",
             )
@@ -271,6 +278,30 @@ def test_browser_assets_reload_and_passkey_signin(tmp_path, engine, scenario, re
                             assert downloaded.headers["content-type"].startswith("application/pdf")
                             assert downloaded.body() == pdf.getvalue()
                             assert page.url == original_url
+                        page.context.route(
+                            "https://source.example/**",
+                            lambda route: route.fulfill(
+                                content_type="text/html", body="<h1>Cited source</h1>"
+                            ),
+                        )
+                        for link, heading in (
+                            (content.get_by_role("link", name="External source"), "Cited source"),
+                            (content.get_by_text("Diagram source"), "Cited source"),
+                            (content.get_by_role("button", name="Script source"), "Cited source"),
+                            (
+                                content.get_by_role("link", name="Artifact library"),
+                                "Artifacts",
+                            ),
+                        ):
+                            page.bring_to_front()
+                            with page.expect_popup(timeout=3000) as opened_link:
+                                link.click()
+                            opened_link.value.get_by_role(
+                                "heading", name=heading, exact=True
+                            ).wait_for(timeout=3000)
+                            assert opened_link.value.evaluate("self.origin") != "null"
+                            assert page.url == original_url
+                            opened_link.value.close()
                         content.get_by_role("button", name="0", exact=True).click()
                         content.get_by_role("button", name="1", exact=True).wait_for()
                         for pdf_page in pdf_pages:

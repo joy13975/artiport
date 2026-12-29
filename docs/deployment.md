@@ -125,8 +125,8 @@ Stored files and downloads retain their original bytes. Settings offers System
 (the default), Light, and Dark; the portal and band share the preference, saved
 in that browser.
 
-PDF links in packaged HTML pages served by Artiport open in a separate browser
-tab without an opener. Publishers do not need a special link format. Artiport
+PDF links and links outside the package open in a separate browser tab without
+an opener. Publishers do not need a special link format. Artiport
 adds a navigation helper before the page's script policy while preserving its
 doctype and head. Links between HTML pages stay inside the artifact view.
 

@@ -130,11 +130,7 @@ function showViewer(artifact, revision, view) {
     if (event.source !== frame.contentWindow || typeof event.data?.url !== 'string' || !URL.canParse(event.data.url)) return;
     const url = new URL(event.data.url);
     if (!url.href.startsWith(packageURL)) return;
-    if (event.data.type === 'artiport-location') { syncAddress(url); return; }
-    if (event.data.type !== 'artiport-open-pdf' || !navigator.userActivation.isActive) return;
-    const path = url.pathname.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-    if (!/\.pdf$/i.test(path)) return;
-    window.open(url.href, '_blank', 'noopener');
+    if (event.data.type === 'artiport-location') syncAddress(url);
   });
   const fullscreen = document.querySelector('.band-fullscreen');
   const updateFullscreen = () => {
