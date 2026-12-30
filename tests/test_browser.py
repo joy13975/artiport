@@ -19,6 +19,39 @@ from artiport.config import Settings
 from artiport.store import HUMAN_OWNER, Store
 
 
+def check_media(page, content):
+    # A running Web Audio clock alone can mean silence on an iPhone in Silent Mode.
+    content.locator("body").evaluate("""body => {
+        const button = document.createElement('button');
+        button.textContent = 'Play sample';
+        const video = document.createElement('video');
+        video.controls = video.muted = true;
+        body.prepend(button, video);
+        button.onclick = async () => {
+            const context = new AudioContext();
+            const oscillator = context.createOscillator(), gain = context.createGain();
+            gain.gain.value = 0.001;
+            oscillator.connect(gain).connect(context.destination);
+            oscillator.start();
+            oscillator.stop(context.currentTime + 0.1);
+            oscillator.onended = () => context.close();
+            const canvas = document.createElement('canvas');
+            video.srcObject = canvas.captureStream();
+            canvas.getContext('2d').fillRect(0, 0, 16, 16);
+            await Promise.all([context.resume(), video.play()]);
+            button.textContent = 'Playing';
+        };
+    }""")
+    content.get_by_role("button", name="Play sample").click()
+    content.get_by_role("button", name="Playing").wait_for()
+    assert (
+        page.evaluate("navigator.audioSession.type"),
+        content.locator("video").evaluate(
+            "v => v.playsInline && v.muted && v.controls && !v.paused"
+        ),
+    ) == ("playback", True)
+
+
 @pytest.mark.parametrize(
     "engine,scenario",
     [
@@ -225,6 +258,10 @@ def test_browser_assets_reload_and_passkey_signin(tmp_path, engine, scenario, re
                         assert content.locator("head").evaluate(
                             "e => [e.id, e.dataset.owner, e.dataset.note, document.compatMode]"
                         ) == ["report-head", "report", "heading > excerpt", "CSS1Compat"]
+                        if engine == "webkit":
+                            check_media(page, content)
+                            page.reload()
+                            content.get_by_text("loaded", exact=True).wait_for()
                         original_url = page.url
                         if engine == "chromium":
                             fullscreen = content.get_by_role(

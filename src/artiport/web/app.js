@@ -121,6 +121,17 @@ function showViewer(artifact, revision, view) {
   document.body.className = 'artifact-view';
   document.body.innerHTML = `<nav class="artifact-band" aria-label="Artiport"><span>Artiport</span><a href="${escapeHTML(selected.details_url)}">Manage artifact</a><details class="dropdown artifact-export"><summary role="button" aria-label="Export artifact">Export <span aria-hidden="true">⌄</span></summary><div class="menu"><button data-export="download">HTML + assets (.zip)</button><button data-export="pdf">PDF (.pdf)</button><p id="export-status" role="status" hidden></p><p id="export-error" role="alert" hidden></p></div></details><button class="band-fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4"/></svg></button><button class="band-dismiss" aria-label="Dismiss Artiport bar" title="Dismiss"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 2 8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.5"/></svg></button></nav><p id="viewer-error" class="error" role="alert" hidden></p><iframe class="artifact-frame" title="${escapeHTML(artifact.title)}" allow="fullscreen *" sandbox="${escapeHTML(view.sandbox)}" src="${escapeHTML(initialURL.href)}"></iframe>`;
   document.querySelector('.band-dismiss').onclick = () => document.querySelector('.artifact-band').remove();
+  // Sandboxed WebKit ignores the child's AudioSession setter. Choose the music
+  // route here before any package script runs. This does not start playback.
+  try {
+    if (navigator.audioSession) {
+      navigator.audioSession.type = 'playback';
+      if (navigator.audioSession.type !== 'playback') throw new Error('The browser denied media mode.');
+    }
+  } catch (error) {
+    $('viewer-error').textContent = `Audio may be silent in Silent Mode. ${error.message}`;
+    $('viewer-error').hidden = false;
+  }
   const frame = document.querySelector('.artifact-frame');
   const packageURL = new URL(view.package_url).href;
   const viewerPath = location.pathname.slice(0, location.pathname.indexOf('/open') + 5) + '/';

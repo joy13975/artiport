@@ -33,6 +33,27 @@ Its `artiport` CSS layer allows unlayered custom CSS to override it; `--artiport
 colors. Agents may override, replace, or omit the starter for their own design.
 Using it is optional. Artiport never automatically injects or applies it.
 
+## Audio and video
+
+Package the media files beside your page. Use native controls for ordinary playback.
+
+```html
+<audio controls preload="metadata" src="sample.wav"></audio>
+<video controls playsinline preload="metadata" src="review.mp4"></video>
+```
+
+The viewer requests the media playback audio session for the whole page on browsers
+that support it. This covers Web Audio mixes on iPhone in Silent Mode, even for
+existing revisions. Sandboxed frames can still report `auto`. The viewer defaults
+video to inline playback and leaves volume, mute and controls to the page and
+browser. Each device still needs a supported codec.
+
+For custom controls, start `play()` or resume the `AudioContext` in the user's
+tap handler. Handle rejection and media errors visibly. Keep the controls in sync
+with actual playback and offer the original file if needed. Check the published
+viewer, including seeking, sound and iPhone Silent Mode. An advancing timer alone
+does not establish audible output.
+
 ## Task connection
 
 On an operator-configured machine, create one private session for this task in

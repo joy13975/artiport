@@ -23,3 +23,7 @@ window.addEventListener('click', event => {
   // The portal frame can show only this package's pages, and a sandboxed frame cannot show PDFs.
   if (!url.href.startsWith(packageURL) || /\.pdf$/i.test(path)) link.setAttribute('target', '_blank');
 });
+// Capture loadstart for packaged and dynamically created videos, including muted previews.
+document.addEventListener('loadstart', event => {
+  if (event.target instanceof HTMLVideoElement) event.target.playsInline = true;
+}, true);
