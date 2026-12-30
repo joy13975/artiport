@@ -69,6 +69,7 @@ class Answer(BaseModel):
 
 class AnswersInput(BaseModel):
     revision: int = Field(ge=1)
+    expected: int = Field(ge=0)
     text: str = Field(min_length=1, max_length=MAX_TEXT)
     answers: list[Answer] = Field(min_length=1)
 
@@ -344,7 +345,7 @@ def create_app(settings=None, clock=None):
     async def submit(artifact_id: str, data: AnswersInput, who=Depends(browser)):
         items = [item.model_dump() for item in data.answers]
         result = await run_in_threadpool(
-            answers.submit, artifact_id, data.revision, data.text, items
+            answers.submit, artifact_id, data.revision, data.expected, data.text, items
         )
         arrived, app.state.answered = app.state.answered, asyncio.Event()
         arrived.set()

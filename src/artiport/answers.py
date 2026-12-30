@@ -12,19 +12,25 @@ class Answers:
     def __init__(self, store):
         self.store = store
 
-    def submit(self, artifact_id, revision, text, answers):
+    def submit(self, artifact_id, revision, expected, text, answers):
         with self.store.transaction() as db:
             artifact = self.store._serving(db, artifact_id)
             self.store._revision(db, artifact, revision)
             now = self.store.clock()
-            number = db.execute(
-                "SELECT coalesce(max(number),0)+1 FROM submissions WHERE artifact_id=?",
+            latest = db.execute(
+                "SELECT coalesce(max(number),0) FROM submissions WHERE artifact_id=?",
                 (artifact_id,),
             ).fetchone()[0]
+            if latest != expected:
+                raise Problem(
+                    409,
+                    "ANSWERS_CHANGED",
+                    "Another window sent answers first. Check the updated text, then press Send",
+                )
             db.execute(
                 "INSERT INTO submissions(artifact_id,number,revision,text,answers,created,retry_at)"
                 " VALUES (?,?,?,?,?,?,?)",
-                (artifact_id, number, revision, text, json.dumps(answers), now, now),
+                (artifact_id, latest + 1, revision, text, json.dumps(answers), now, now),
             )
             db.execute(
                 "UPDATE submissions SET attempts=0,retry_at=? "

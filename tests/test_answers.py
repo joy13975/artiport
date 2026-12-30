@@ -56,7 +56,7 @@ def sign_in(client):
     return origin
 
 
-def submit(client, headers, artifact, text):
+def submit(client, headers, artifact, text, expected=0):
     answer = {
         "id": "api",
         "question": "Ship api?",
@@ -66,7 +66,7 @@ def submit(client, headers, artifact, text):
     }
     return client.post(
         f"/api/artifacts/{artifact}/answers",
-        json={"revision": 1, "text": text, "answers": [answer]},
+        json={"revision": 1, "expected": expected, "text": text, "answers": [answer]},
         headers=headers,
     )
 
@@ -119,7 +119,7 @@ def test_answers_arrive_in_order_and_survive_an_unreachable_session(service):
     listed = client.get(f"/api/artifacts/{artifact}/answers", headers=tokens["write"]).json()
     assert listed["items"][0]["error"] == "session is not open"
 
-    submit(client, human, artifact, "Changed my mind: no")
+    submit(client, human, artifact, "Changed my mind: no", expected=1)
     assert pending(client, relay) == [("claude:old", 1, "Yes")]
     publish(
         client,

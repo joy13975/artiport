@@ -16,7 +16,7 @@ function showError(error) {
 async function api(path, options = {}) {
   const response = await fetch(path, {credentials:'same-origin', ...options, headers:{'Content-Type':'application/json', ...options.headers}});
   const body = await response.json();
-  if (!response.ok) throw new Error(body.error?.message || body.detail?.[0]?.msg || `Request failed (${response.status})`);
+  if (!response.ok) throw Object.assign(new Error(body.error?.message || body.detail?.[0]?.msg || `Request failed (${response.status})`), {status:response.status});
   return body;
 }
 function action(id, callback) {
@@ -114,30 +114,37 @@ async function passkey(register = false) {
 }
 // Safari drops a click if the pressed button's text node is replaced before the release.
 function setText(element, text) { if (element.textContent !== text) element.textContent = text; }
-function answersText(artifact, revision, sending, open) {
+function answersText(artifact, revision, sending) {
   const title = `${sending.length === 1 ? 'My answer' : `My ${sending.length} answers`} to “${artifact.title}”, revision ${revision}\n${artifact.url}`;
   const answers = sending.map(item => [`[${item.id}] ${item.question}${item.isChanged ? ' (changed answer)' : ''}`, ...item.choices.map(choice => `→ ${choice}`), item.notes].filter(Boolean).join('\n'));
-  return [title, ...answers, ...(open.length ? [`Not answered yet: ${open.map(item => item.id).join(', ')}`] : [])].join('\n\n');
+  return [title, ...answers].join('\n\n');
 }
 function showAnswers(artifact, revision, saved, isReadonly, frame) {
   const bar = $('answers-bar'), dialog = $('answers-dialog'), send = $('send-answers');
-  const draftKey = `artiport-draft:${artifact.id}`;
+  const draftKey = `artiport-draft:${artifact.id}`, path = `/api/artifacts/${artifact.id}/answers`;
   const drafts = JSON.parse(localStorage.getItem(draftKey) ?? '{}');
   const asked = new Map(), sent = new Map(), restored = new Set();
   const same = (left, right) => JSON.stringify(Object.entries(left).sort()) === JSON.stringify(Object.entries(right).sort());
   const isAnswered = item => Object.keys(item.fields).length > 0;
-  const isSent = item => sent.has(item.id) && same(sent.get(item.id), item.fields);
+  const isSent = item => sent.has(item.id) && same(sent.get(item.id).fields, item.fields);
   const isUnsent = item => isAnswered(item) && !isSent(item);
   const tell = message => frame.contentWindow.postMessage(message, '*');
-  let submissions, prepared, timer;
+  let submissions = [], prepared, timer;
   function take(result) {
+    if (result.items.length < submissions.length) return; // An older reply that arrived late.
+    const unedited = [...asked.values()].filter(item => !isUnsent(item)), known = new Map(sent);
     submissions = result.items;
-    for (const submission of submissions) for (const answer of submission.answers) sent.set(answer.id, answer.fields);
+    for (const submission of submissions) for (const answer of submission.answers) sent.set(answer.id, answer);
+    // Without this, a page would offer to send back the answer that another window has replaced.
+    const replaced = unedited.map(item => sent.get(item.id)).filter(answer => answer && !same(answer.fields, known.get(answer.id)?.fields ?? {}));
+    for (const answer of replaced) asked.set(answer.id, answer);
+    if (replaced.length) tell({type:'artiport-fill', fields:Object.fromEntries(replaced.map(answer => [answer.id, answer.fields]))});
     clearTimeout(timer);
-    if (submissions.some(item => !item.delivered) && artifact.reply_to) timer = setTimeout(async () => {
-      try { take(await api(`/api/artifacts/${artifact.id}/answers`)); draw(); }
-      catch (error) { $('answers-status').textContent = `Delivery state unknown: ${error.message}`; }
-    }, submissions.some(item => item.error) ? 10000 : 1000);
+    if (submissions.some(item => !item.delivered) && artifact.reply_to) timer = setTimeout(refresh, submissions.some(item => item.error) ? 10000 : 1000);
+  }
+  async function refresh() {
+    try { take(await api(path)); draw(); }
+    catch (error) { $('answers-status').textContent = `Delivery state unknown: ${error.message}`; }
   }
   function delivery() {
     if (isReadonly) return 'Only the signed-in person can answer.';
@@ -159,29 +166,47 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
       send:isSent(item) ? 'Sent' : sent.has(item.id) ? 'Send the change' : 'Send this answer', canSend:!isReadonly && isUnsent(item),
       undo:isSent(item) ? '' : sent.has(item.id) ? 'Undo the change' : isAnswered(item) ? 'Clear' : ''}]))});
   }
-  function confirmSending(items, open) {
-    if (isReadonly || dialog.open || !items.length) return;
-    prepared = {items, text:answersText(artifact, revision, items.map(item => ({...item, isChanged:sent.has(item.id)})), open)};
+  function prepare(ids) {
+    const items = ids.map(id => asked.get(id)).filter(isUnsent);
+    prepared = {ids, items, expected:submissions.length, text:answersText(artifact, revision, items.map(item => ({...item, isChanged:sent.has(item.id)})))};
+    if (!items.length) return false;
     $('answers-title').textContent = items.length === 1 ? 'Send this answer?' : `Send ${items.length} answers?`;
     $('answers-text').textContent = prepared.text;
+    return true;
+  }
+  function confirmSending(ids) {
+    if (isReadonly || dialog.open || !prepare(ids)) return;
     $('answers-error').hidden = true;
     dialog.showModal();
     $('cancel-answers').focus();
   }
-  send.onclick = () => confirmSending([...asked.values()].filter(isUnsent), [...asked.values()].filter(item => !isAnswered(item)));
+  async function submit() {
+    const {ids, items, expected, text} = prepared;
+    const answers = items.map(({id, question, choices, notes, fields}) => ({id, question, choices, notes, fields}));
+    try { take(await api(path, {method:'POST', body:JSON.stringify({revision, expected, text, answers})})); }
+    catch (error) {
+      if (error.status !== 409) throw error;
+      take(await api(path));
+      if (!prepare(ids)) return;
+      if (prepared.text !== text) throw error;
+      await submit();
+    }
+  }
+  send.onclick = () => confirmSending([...asked.keys()]);
   $('cancel-answers').onclick = () => dialog.close();
   $('confirm-answers').onclick = async () => {
     $('confirm-answers').disabled = true;
     try {
-      const answers = prepared.items.map(({id, question, choices, notes, fields}) => ({id, question, choices, notes, fields}));
-      take(await api(`/api/artifacts/${artifact.id}/answers`, {method:'POST', body:JSON.stringify({revision, text:prepared.text, answers})}));
+      await submit();
       saveDrafts();
       dialog.close();
-      draw();
     } catch (error) {
-      $('answers-error').textContent = `Not sent: ${error.message}`;
+      $('answers-error').textContent = error.status ? `Not sent: ${error.message}` : `No reply from Artiport: ${error.message}. Press Send again. Nothing is sent twice.`;
       $('answers-error').hidden = false;
-    } finally { $('confirm-answers').disabled = false; }
+    } finally {
+      $('confirm-answers').disabled = false;
+      draw();
+    }
   };
   function saveDrafts() {
     for (const item of asked.values()) {
@@ -196,14 +221,15 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
       if (event.data.loaded) restored.clear();
       const fresh = event.data.questions.filter(item => !restored.has(item.id));
       for (const item of event.data.questions) { asked.set(item.id, item); restored.add(item.id); }
-      const kept = fresh.filter(item => !isAnswered(item)).map(item => [item.id, drafts[item.id] ?? sent.get(item.id)]).filter(([, fields]) => fields);
+      const kept = fresh.filter(item => !isAnswered(item)).map(item => [item.id, drafts[item.id] ?? sent.get(item.id)?.fields]).filter(([, fields]) => fields);
       if (kept.length) { tell({type:'artiport-fill', fields:Object.fromEntries(kept)}); return; }
       if (!isReadonly) saveDrafts();
       draw();
     }
-    if (event.data?.type === 'artiport-send' && asked.has(event.data.id)) confirmSending([asked.get(event.data.id)].filter(isUnsent), []);
-    if (event.data?.type === 'artiport-undo' && asked.has(event.data.id)) tell({type:'artiport-fill', fields:{[event.data.id]:sent.get(event.data.id) ?? {}}});
+    if (event.data?.type === 'artiport-send' && asked.has(event.data.id)) confirmSending([event.data.id]);
+    if (event.data?.type === 'artiport-undo' && asked.has(event.data.id)) tell({type:'artiport-fill', fields:{[event.data.id]:sent.get(event.data.id)?.fields ?? {}}});
   });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && asked.size) refresh(); });
   take(saved);
 }
 function showViewer(artifact, revision, view, saved, isReadonly) {

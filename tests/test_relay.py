@@ -71,7 +71,12 @@ def test_relay_hands_answers_to_the_session_that_published_the_questions(portal,
                 answer = {"id": "ship", "question": "Ship?", "choices": [], "fields": {}}
                 person.post(
                     f"/api/artifacts/{artifact}/answers",
-                    json={"revision": 1, "text": "Yes\nnow", "answers": [{**answer, "notes": ""}]},
+                    json={
+                        "revision": 1,
+                        "expected": 0,
+                        "text": "Yes\nnow",
+                        "answers": [{**answer, "notes": ""}],
+                    },
                 ).raise_for_status()
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:

@@ -75,7 +75,9 @@ prints it. A later revision keeps the address unless you publish it from another
 
 After publishing, give the user the link and end your turn. The answers arrive by
 themselves, all together or one question at a time, each marked with its question ID.
-A "changed answer" replaces the earlier one. To read all answers again:
+A "changed answer" replaces the earlier one. The message holds only what the user has
+answered since the last one, so an ID that never arrived is still open. To read all
+answers again:
 
 ```
 artiport answers ARTIFACT

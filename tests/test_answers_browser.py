@@ -12,13 +12,32 @@ WEB = Path(__file__).parents[1] / "src/artiport/web"
 CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
 
-@pytest.mark.parametrize("engine", ["chromium", "webkit"])
-def test_person_answers_the_template_page_one_by_one_and_all_at_once(portal, engine):
+def ask(portal):
     package = io.BytesIO()
     with zipfile.ZipFile(package, "w") as archive:
         archive.writestr("index.html", (WEB / "questions.html").read_bytes())
         archive.writestr("artiport.css", (WEB / "artifact.css").read_bytes())
-    artifact = portal.publish("asker", package.getvalue(), "Release", reply_to="codex:asker")
+    return portal.publish("asker", package.getvalue(), "Release", reply_to="codex:asker")
+
+
+def window(browser, artifact):
+    page = browser.new_context(viewport={"width": 390, "height": 844}).new_page()
+    page.set_default_timeout(4000)
+    page.goto(artifact["url"])
+    page.get_by_text("Can’t use a passkey?").click()
+    page.get_by_label("Recovery password", exact=True).fill(PORTAL_PASSWORD)
+    page.get_by_role("button", name="Sign in with password").click()
+    questions = page.frame_locator("iframe")
+    return (
+        page,
+        questions.get_by_role("group", name="How often should a failed upload retry?"),
+        questions.get_by_role("group", name="Which old exports may I delete?"),
+    )
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_person_answers_the_template_page_one_by_one_and_all_at_once(portal, engine):
+    artifact = ask(portal)
     answers = Answers(portal)
 
     def received():
@@ -33,19 +52,10 @@ def test_person_answers_the_template_page_one_by_one_and_all_at_once(portal, eng
             {"executable_path": str(CHROME)} if engine == "chromium" and CHROME.exists() else {}
         )
         browser = getattr(playwright, engine).launch(**chrome)
-        page = browser.new_page(viewport={"width": 390, "height": 844})
-        page.set_default_timeout(4000)
         expect.set_options(timeout=4000)
-        page.goto(artifact["url"])
-        page.get_by_text("Can’t use a passkey?").click()
-        page.get_by_label("Recovery password", exact=True).fill(PORTAL_PASSWORD)
-        page.get_by_role("button", name="Sign in with password").click()
-
+        page, retry, exports = window(browser, artifact)
         bar = page.get_by_role("region", name="Your answers")
         send_all = bar.get_by_role("button")
-        questions = page.frame_locator("iframe")
-        retry = questions.get_by_role("group", name="How often should a failed upload retry?")
-        exports = questions.get_by_role("group", name="Which old exports may I delete?")
         dialog = page.get_by_role("dialog")
         expect(bar).to_contain_text("0 of 2 answered")
         expect(send_all).to_be_disabled()
@@ -98,4 +108,69 @@ def test_person_answers_the_template_page_one_by_one_and_all_at_once(portal, eng
         page.reload()
         expect(retry.get_by_label("10 times")).to_be_checked()
         expect(send_all).to_be_disabled()
+        browser.close()
+
+
+def test_a_second_window_and_a_lost_reply_never_repeat_an_answer(portal):
+    artifact = ask(portal)
+    answers = Answers(portal)
+
+    def received():
+        return [
+            {answer["id"]: answer["choices"] for answer in item["answers"]}
+            for item in answers.listing(artifact["id"])["items"]
+        ]
+
+    def press(page, name):
+        page.get_by_role("dialog").get_by_role("button", name=name, exact=True).click()
+
+    def lose_the_reply(route):
+        route.fetch()
+        route.abort()
+
+    with sync_playwright() as playwright:
+        browser = playwright.webkit.launch()
+        expect.set_options(timeout=4000)
+        (phone, phone_retry, phone_exports) = window(browser, artifact)
+        (mac, mac_retry, mac_exports) = window(browser, artifact)
+        phone_send, mac_send = (
+            page.get_by_role("region", name="Your answers").get_by_role("button")
+            for page in (phone, mac)
+        )
+        dialog = mac.get_by_role("dialog")
+        expect(mac_send).to_be_disabled()
+
+        phone_retry.get_by_label("3 times").check()
+        phone_send.click()
+        press(phone, "Send")
+        expect(phone_send).to_be_disabled()
+        first = [{"retry-limit": ["3 times (recommended)"]}]
+        assert received() == first
+        assert "old-exports" not in answers.pending()[0]["text"]
+
+        mac_retry.get_by_label("3 times").check()
+        mac_exports.get_by_label("2024").check()
+        mac_send.click()
+        press(mac, "Send")
+        expect(dialog.locator("pre")).not_to_contain_text("retry-limit")
+        assert received() == first
+        press(mac, "Send")
+        expect(dialog).to_be_hidden()
+        second = [*first, {"old-exports": ["2024 (1.2 GB)"]}]
+        assert received() == second
+
+        mac_retry.get_by_label("10 times").check()
+        mac.route("**/answers", lose_the_reply, times=1)
+        mac_send.click()
+        press(mac, "Send")
+        expect(dialog.get_by_role("alert")).to_be_visible()
+        press(mac, "Send")
+        expect(dialog).to_be_hidden()
+        expect(mac_send).to_be_disabled()
+        assert received() == [*second, {"retry-limit": ["10 times"]}]
+
+        phone.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(phone_retry.get_by_label("10 times")).to_be_checked()
+        expect(phone_exports.get_by_label("2024")).to_be_checked()
+        expect(phone_send).to_be_disabled()
         browser.close()
