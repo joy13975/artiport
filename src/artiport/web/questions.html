@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Release questions</title>
+<link rel="stylesheet" href="artiport.css">
+</head>
+<body>
+<main>
+<h1>Release questions</h1>
+<p>Two decisions before the release. Nothing else is blocked.</p>
+<form data-artiport-answers>
+
+<fieldset data-question="retry-limit">
+  <legend>How often should a failed upload retry?</legend>
+  <p>In last week’s log, 41 of 44 failures succeeded on the second try.</p>
+  <label><input type="radio" name="retry-limit" value="3"> 3 times (recommended)</label>
+  <label><input type="radio" name="retry-limit" value="10"> 10 times</label>
+  <label for="retry-limit-notes">Or in your own words</label>
+  <textarea id="retry-limit-notes" name="retry-limit-notes" rows="2"></textarea>
+</fieldset>
+
+<fieldset data-question="old-exports">
+  <legend>Which old exports may I delete?</legend>
+  <label><input type="checkbox" name="old-exports" value="2024"> 2024 (1.2 GB)</label>
+  <label><input type="checkbox" name="old-exports" value="2025"> 2025 (3.8 GB)</label>
+  <label for="old-exports-notes">Or in your own words</label>
+  <textarea id="old-exports-notes" name="old-exports-notes" rows="2"></textarea>
+</fieldset>
+
+</form>
+</main>
+</body>
+</html>

@@ -67,7 +67,7 @@ def install(directory, skill_dirs):
     )
     issuer = [*compose, "exec", "-T", "artiport", "/app/.venv/bin/artiport", "admin", "token"]
     expected = {"url": origin, "token_command": issuer}
-    if config.exists() and json.loads(config.read_text()) != expected:
+    if config.exists() and not expected.items() <= json.loads(config.read_text()).items():
         raise ValueError(
             f"Existing client configuration differs: {config}. "
             "Choose ARTIPORT_CONFIG or update it explicitly"

@@ -89,6 +89,8 @@ revision history and lifecycle state.
   task's artifact, copy it first; recorded lineage connects the two.
 - **Original files stay yours.** HTML, scripts, styles and assets stay together.
   Download the original package, or export a PDF of the saved page.
+- **Answers reach the agent.** Answer a page's questions one at a time or all at
+  once. The agent session that asked receives them as your message.
 - **Automatic cleanup.** Unused artifacts stop serving, compress, then expire.
   Pin anything you want to keep.
 - **Passkey-first sign-in.** An explicit recovery-password option handles first

@@ -17,6 +17,7 @@ from fastapi.responses import (
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from artiport.answers import MAX_TEXT, Answers
 from artiport.auth import VIEWER_SECONDS, Auth, digest
 from artiport.config import CONTENT_SANDBOX, Settings, content_headers
 from artiport.content import content_type, navigation_offset
@@ -58,10 +59,29 @@ class PinInput(BaseModel):
     pinned: bool
 
 
+class Answer(BaseModel):
+    id: str
+    question: str
+    choices: list[str]
+    notes: str
+    fields: dict[str, list[str]]
+
+
+class AnswersInput(BaseModel):
+    revision: int = Field(ge=1)
+    text: str = Field(min_length=1, max_length=MAX_TEXT)
+    answers: list[Answer] = Field(min_length=1)
+
+
+class DeliveryInput(BaseModel):
+    error: str | None = Field(max_length=500)
+
+
 def create_app(settings=None, clock=None):
     settings = settings or Settings.environment()
     store = Store(settings, **({"clock": clock} if clock else {}))
     auth = Auth(store)
+    answers = Answers(store)
     navigation = files("artiport").joinpath("web/content.js").read_bytes()
     with store.transaction() as db:
         db.execute(
@@ -95,6 +115,7 @@ def create_app(settings=None, clock=None):
 
     app = FastAPI(title="Artiport", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.store, app.state.auth, app.state.lifecycle_error = store, auth, None
+    app.state.answered = asyncio.Event()
     pdf_lock = asyncio.Lock()
 
     @app.exception_handler(Problem)
@@ -154,11 +175,15 @@ def create_app(settings=None, clock=None):
         return auth.session(request.cookies.get(auth.cookie))
 
     def writer(who=Depends(identity)):
-        if who["scope"] == "read":
+        if who["scope"] not in {"write", "admin"}:
             raise Problem(
                 403, "READ_ONLY", "This token is read-only; it cannot renew or change artifacts"
             )
         return who
+
+    def relay(who=Depends(identity)):
+        if who["scope"] != "relay":
+            raise Problem(403, "RELAY_ONLY", "Only the operator's relay can deliver answers")
 
     def set_session(response, token, cookie=auth.cookie, seconds=settings.session_seconds):
         response.set_cookie(
@@ -285,6 +310,7 @@ def create_app(settings=None, clock=None):
         entry: str = "index.html",
         artifact_id: str | None = None,
         expected: int | None = Query(None, ge=1),
+        reply_to: str | None = None,
         who=Depends(writer),
     ):
         package = bytearray()
@@ -303,11 +329,43 @@ def create_app(settings=None, clock=None):
             artifact_id,
             expected,
             request.headers.get("idempotency-key"),
+            reply_to,
         )
 
     @app.get("/api/artifacts/{artifact_id}")
     def describe(artifact_id: str, who=Depends(identity)):
         return store.describe(artifact_id)
+
+    @app.get("/api/artifacts/{artifact_id}/answers")
+    def answers_listing(artifact_id: str, who=Depends(identity)):
+        return answers.listing(artifact_id)
+
+    @app.post("/api/artifacts/{artifact_id}/answers")
+    async def submit(artifact_id: str, data: AnswersInput, who=Depends(browser)):
+        items = [item.model_dump() for item in data.answers]
+        result = await run_in_threadpool(
+            answers.submit, artifact_id, data.revision, data.text, items
+        )
+        arrived, app.state.answered = app.state.answered, asyncio.Event()
+        arrived.set()
+        return result
+
+    @app.get("/api/answers/pending")
+    async def pending(wait: float = Query(0, ge=0, le=60), who=Depends(relay)):
+        arrived = app.state.answered
+        items = await run_in_threadpool(answers.pending)
+        if not items and wait:
+            try:
+                await asyncio.wait_for(arrived.wait(), wait)
+            except TimeoutError:
+                pass
+            items = await run_in_threadpool(answers.pending)
+        return {"items": items}
+
+    @app.post("/api/artifacts/{artifact_id}/answers/{number}/delivery")
+    def delivery(artifact_id: str, number: int, data: DeliveryInput, who=Depends(relay)):
+        answers.settle(artifact_id, number, data.error)
+        return {"ok": True}
 
     @app.get("/api/artifacts/{artifact_id}/lineage")
     def lineage(artifact_id: str, who=Depends(identity)):
@@ -476,7 +534,14 @@ def create_app(settings=None, clock=None):
 
     @app.get("/{path:path}")
     def portal(path: str):
-        if path in {"app.js", "style.css", "theme.js", "theme.css", "artifact.css"}:
+        if path in {
+            "app.js",
+            "style.css",
+            "theme.js",
+            "theme.css",
+            "artifact.css",
+            "questions.html",
+        }:
             return FileResponse(str(files("artiport").joinpath(f"web/{path}")))
         if path == "" or path.startswith("a/"):
             return FileResponse(str(files("artiport").joinpath("web/index.html")))

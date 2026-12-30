@@ -34,6 +34,13 @@ viewing have separate pages. The optional publisher stylesheet is an ordinary
 package asset that authors may override or omit; the portal never applies it
 automatically.
 
+Answers to a page's questions leave through the portal, never through the page. The
+page only reports what its form holds. The portal shows the exact text outside the
+artifact document, and only the signed-in person's click sends it: task tokens and
+viewer sessions cannot. That is what lets a relay pass the text on as the person's own
+words. Artiport stores the answers and knows no agent harness; the operator's delivery
+command does.
+
 ZIP export returns original files for the selected revision. PDF rendering uses
 a separate service without the portal's data volume or credentials, on an
 internal network with its own resource limits. It renders the saved entry page,

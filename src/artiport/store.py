@@ -18,15 +18,23 @@ from pathlib import Path, PurePosixPath
 import zstandard
 
 from artiport.config import Settings
+from artiport.questions import QuestionForms
 
 VIEW_SUFFIX = "/open"
 HUMAN_OWNER = "human"
+SCOPES = ("write", "read", "relay")
 
 
 class Problem(Exception):
     def __init__(self, status: int, code: str, message: str):
         self.status, self.code, self.message = status, code, message
         super().__init__(message)
+
+
+def valid_address(value: str) -> str:
+    if not 1 <= len(value) <= 200 or not value.isprintable() or " " in value:
+        raise Problem(400, "INVALID_ADDRESS", "A reply address is 1-200 characters without spaces")
+    return value
 
 
 def valid_path(value: str) -> str:
@@ -99,8 +107,19 @@ class Store:
                     PRIMARY KEY (owner,key)
                 );
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS submissions (
+                    artifact_id TEXT NOT NULL REFERENCES artifacts(id), number INTEGER NOT NULL,
+                    revision INTEGER NOT NULL, text TEXT NOT NULL, answers TEXT NOT NULL,
+                    created REAL NOT NULL, delivered REAL, error TEXT,
+                    attempts INTEGER NOT NULL DEFAULT 0, retry_at REAL NOT NULL,
+                    PRIMARY KEY (artifact_id, number)
+                );
                 PRAGMA user_version = 1;
             """)
+            if "reply_to" not in {
+                row["name"] for row in db.execute("PRAGMA table_info(artifacts)")
+            }:
+                db.execute("ALTER TABLE artifacts ADD COLUMN reply_to TEXT")
             db.execute(
                 "INSERT OR IGNORE INTO settings VALUES ('instance_id',?)", (uuid.uuid4().hex,)
             )
@@ -169,8 +188,8 @@ class Store:
             raise Problem(400, "INVALID_OWNER", "Task namespace must be 1–160 printable characters")
         if owner == HUMAN_OWNER:
             raise Problem(400, "RESERVED_OWNER", "This namespace is reserved for the human account")
-        if scope not in {"write", "read"}:
-            raise Problem(400, "INVALID_SCOPE", "Scope must be read or write")
+        if scope not in SCOPES:
+            raise Problem(400, "INVALID_SCOPE", f"Scope must be one of {', '.join(SCOPES)}")
         token = secrets.token_urlsafe(32)
         with self.transaction() as db:
             db.execute(
@@ -291,6 +310,7 @@ class Store:
         if len(package) > self.settings.max_upload:
             raise Problem(413, "PACKAGE_TOO_LARGE", "Compressed package exceeds upload limit")
         files, text, directories = {}, [], set()
+        forms = QuestionForms()
         expanded = 0
         try:
             with zipfile.ZipFile(io.BytesIO(package)) as archive:
@@ -324,6 +344,7 @@ class Store:
                     if target.suffix.lower() in {".html", ".htm", ".txt", ".md"}:
                         content = data.decode("utf-8", errors="replace")
                         if target.suffix.lower() in {".html", ".htm"}:
+                            forms.page(name, content)
                             parser = Text()
                             parser.feed(content)
                             content = " ".join(parser.parts)
@@ -334,8 +355,10 @@ class Store:
             raise Problem(
                 400, "MISSING_ENTRY", "Package must include the declared HTML entry point"
             )
+        if forms.problems:
+            raise Problem(400, "INVALID_QUESTIONS", "; ".join(forms.problems))
         digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
-        return files, " ".join(" ".join(text).split())[:262144], digest
+        return files, " ".join(" ".join(text).split())[:262144], digest, forms
 
     def publish(
         self,
@@ -348,18 +371,20 @@ class Store:
         artifact_id=None,
         expected=None,
         request_id=None,
+        reply_to=None,
     ):
+        if reply_to is not None:
+            valid_address(reply_to)
         if not title.strip() or len(title) > 200 or len(description) > 4000 or len(project) > 160:
             raise Problem(400, "INVALID_METADATA", "Title, description or project exceeds limits")
         with self.transaction() as db:
             with tempfile.TemporaryDirectory(dir=self.root / "staging") as temp:
                 staged = Path(temp) / "files"
                 staged.mkdir()
-                files, text, digest = self._unpack(package, staged, entry)
+                files, text, digest, forms = self._unpack(package, staged, entry)
+                request = [digest, title, description, project, entry, artifact_id, expected]
                 fingerprint = hashlib.sha256(
-                    json.dumps(
-                        [digest, title, description, project, entry, artifact_id, expected]
-                    ).encode()
+                    json.dumps(request + ([reply_to] if reply_to else [])).encode()
                 ).hexdigest()
                 if request_id:
                     if len(request_id) > 160:
@@ -385,6 +410,11 @@ class Store:
                         raise Problem(
                             409, "REVISION_CONFLICT", "Fetch the latest revision and retry"
                         )
+                    reply_to = reply_to or artifact["reply_to"]
+                    self._addressed(forms, reply_to)
+                    db.execute(
+                        "UPDATE artifacts SET reply_to=? WHERE id=?", (reply_to, artifact_id)
+                    )
                     current = self._revision(db, artifact)
                     if (
                         current["hash"] == digest
@@ -393,7 +423,9 @@ class Store:
                         and artifact["description"] == description
                         and artifact["project"] == project
                     ):
-                        return self._receipt(db, artifact_id, owner, request_id, fingerprint)
+                        return self._receipt(
+                            db, artifact_id, owner, request_id, fingerprint, forms.strays
+                        )
                     number = artifact["latest"] + 1
                     db.execute(
                         "UPDATE artifacts SET latest=?,title=?,description=?,project=?,updated=? "
@@ -401,11 +433,23 @@ class Store:
                         (number, title, description, project, now, artifact_id),
                     )
                 else:
+                    self._addressed(forms, reply_to)
                     artifact_id, number = uuid.uuid4().hex, 1
                     db.execute(
                         "INSERT INTO artifacts(id,owner,title,description,project,latest,"
-                        "created,updated,last_used) VALUES (?,?,?,?,?,?,?,?,?)",
-                        (artifact_id, owner, title, description, project, number, now, now, now),
+                        "created,updated,last_used,reply_to) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            artifact_id,
+                            owner,
+                            title,
+                            description,
+                            project,
+                            number,
+                            now,
+                            now,
+                            now,
+                            reply_to,
+                        ),
                     )
                 target = self.root / "payloads" / artifact_id / uuid.uuid4().hex
                 target.parent.mkdir(exist_ok=True)
@@ -425,10 +469,25 @@ class Store:
                 )
                 self._event(db, artifact_id)
                 self._manifest(db, artifact_id)
-                return self._receipt(db, artifact_id, owner, request_id, fingerprint)
+                return self._receipt(db, artifact_id, owner, request_id, fingerprint, forms.strays)
 
-    def _receipt(self, db, artifact_id, owner, request_id, fingerprint):
+    def _addressed(self, forms, reply_to):
+        if forms.ids and not reply_to:
+            raise Problem(
+                400,
+                "REPLY_ADDRESS_REQUIRED",
+                "This package asks questions, so say which session receives the answers: "
+                "publish with --reply-to ADDRESS",
+            )
+
+    def _receipt(self, db, artifact_id, owner, request_id, fingerprint, strays):
         response = self._describe(db, artifact_id)
+        if strays:
+            response["warnings"] = [
+                f"{stray}. If it asks the user something, use the question form in the agent "
+                "guide, so that the answers reach your session"
+                for stray in strays
+            ]
         if request_id:
             response["request_id"] = request_id
             db.execute(
@@ -622,7 +681,11 @@ class Store:
                 "UPDATE revisions SET search_text='',files='{}' WHERE artifact_id=?",
                 (artifact_id,),
             )
-            db.execute("UPDATE artifacts SET description='',project='' WHERE id=?", (artifact_id,))
+            db.execute(
+                "UPDATE artifacts SET description='',project='',reply_to=NULL WHERE id=?",
+                (artifact_id,),
+            )
+            db.execute("DELETE FROM submissions WHERE artifact_id=?", (artifact_id,))
         db.execute("UPDATE artifacts SET state=? WHERE id=?", (state, artifact_id))
         self._event(db, artifact_id)
         self._manifest(db, artifact_id)

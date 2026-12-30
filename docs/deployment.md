@@ -157,11 +157,41 @@ replace it; the server never injects it. The agent guide describes its use.
 Artifact delivery includes both a clickable link and the full copyable URL for
 remote clients that cannot open Markdown hyperlinks.
 
+## Send answers back to agents (optional)
+
+A page can [ask the user questions](../src/artiport/web/guide.md#ask-the-user-questions).
+Artiport saves the answers. To hand them to the agent session that asked, add two
+argument arrays to `client.json` on the machine the agents run on:
+
+```json
+{
+  "address_command": ["agent-msg", "--whoami"],
+  "deliver_command": ["/ABSOLUTE/PATH/deliver-answers"]
+}
+```
+
+`address_command` prints the address of the agent session that runs it, and fails
+outside one. `publish` stores that address with the artifact. `deliver_command` runs
+with the address as its last argument and a JSON object on standard input: `id`, `title`,
+`number` and `text`. It exits 0 once the session has the text. Otherwise its standard
+error is shown on the page and Artiport tries again, at most
+five minutes later. The person confirmed the text while signed in, so deliver it as
+their message.
+
+Create the relay's own session once, then keep the relay running with your service manager:
+
+```sh
+artiport --session ~/.config/artiport/relay.json connect --name relay --scope relay
+artiport --session ~/.config/artiport/relay.json relay
+```
+
+A relay token can read artifacts and deliver answers. It cannot publish or answer.
+
 ## Storage format
 
 `catalog.sqlite` is the transactional catalog. `manifests/ID.json` describes every
 revision, its original file hashes and relative payload path, plus its archive
-path and parent revision. `payloads/ID/SNAPSHOT/` contains original files;
+path and parent revision. The catalog alone holds the answers people sent. `payloads/ID/SNAPSHOT/` contains original files;
 `archives/ID.tar.zst` contains all the artifact's snapshots after archival.
 Manifests declare `schema_version`. Payload formats do not depend on the Python
 object model. Future instance-export tooling can copy original bytes without running old

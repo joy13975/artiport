@@ -57,6 +57,11 @@
   label { display: block; margin-bottom: .4rem; font-weight: 500; }
   form > * + * { margin-block-start: .75rem; }
   fieldset { margin: 0; border: 1px solid var(--artiport-line); padding: 1rem; }
+  fieldset[data-question] { margin-block: 1.5rem; border-radius: 8px; }
+  fieldset[data-question] > legend { font-size: 1.2rem; font-weight: 650; line-height: 1.35; padding-inline: .4rem; }
+  :is([type="radio"], [type="checkbox"]) { width: 20px; height: 20px; margin: 0; accent-color: var(--artiport-accent); }
+  label:has(> :is([type="radio"], [type="checkbox"])) { position: relative; min-height: 44px; margin: 0; padding: .55rem 0 .55rem 2rem; }
+  label > :is([type="radio"], [type="checkbox"]) { position: absolute; inset: .85rem auto auto 0; }
   summary { cursor: pointer; min-height: 44px; padding-block: .6rem; font-weight: 600; }
   :focus-visible { outline: 3px solid var(--artiport-accent); outline-offset: 3px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.5rem; }

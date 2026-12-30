@@ -1,6 +1,6 @@
 ---
 name: artiport
-description: Publish, read back, view in a browser, revise, archive, revive, and delete static web artifacts in Artiport. Use when opening an Artiport link or its sign-in page, or when Artiport is the destination for reports, visualizations, or frontend mocks; backend apps are outside this service.
+description: Publish, read back, view in a browser, revise, archive, revive, and delete static web artifacts in Artiport, and ask the user questions on a page whose answers come back to your session by themselves. Use when opening an Artiport link or its sign-in page, when Artiport is the destination for reports, visualizations, or frontend mocks, or when you want the user to answer several questions, confirm a list or fill in a ledger; backend apps are outside this service.
 ---
 
 Use Artiport as the canonical home for static web deliverables when configured by the operator.
@@ -20,6 +20,15 @@ Do not borrow another task's session or bypass a permission error with admin acc
 
 Publish the completed output, inspect the receipt, and check the rendered result
 and any interactions. A successful upload alone does not prove a working report.
+
+## Questions for the user
+
+A page that asks the user anything uses the contract's question form ("Ask the user
+questions"). Copy the [question template](../src/artiport/web/questions.html) and the
+[starter stylesheet](../src/artiport/web/artifact.css) (as `artiport.css`) and replace
+the questions. The user sends one answer or all of them from the page, and they reach
+your session as the user's own message. Never build a copy button or ask the user to
+paste answers into the terminal. This also holds when another tool publishes for you.
 
 ## Viewing in a browser
 

@@ -13,10 +13,10 @@ from pathlib import Path
 import httpx
 import uvicorn
 
-from artiport import viewer_key
+from artiport import relay, viewer_key
 from artiport.auth import Auth
 from artiport.config import Settings, validate_origin
-from artiport.store import Problem, Store
+from artiport.store import SCOPES, Problem, Store
 
 
 def pack(directory):
@@ -49,6 +49,21 @@ def viewer_url(args):
     url = url.rstrip("/")
     validate_origin(url)
     return url
+
+
+def reply_address():
+    """The calling agent's own address, if the operator configured how to ask for it."""
+    try:
+        command = client_config().get("address_command")
+    except FileNotFoundError:
+        return None
+    if not command:
+        return None
+    asked = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    if asked.returncode:
+        print(asked.stderr.strip(), file=sys.stderr)
+        return None
+    return asked.stdout.strip()
 
 
 def browse(url, artifact):
@@ -92,6 +107,8 @@ def parser():
         "connect", help="Create a new task session using operator configuration"
     )
     connect.add_argument("--name", required=True, help="Short task label; a unique suffix is added")
+    connect.add_argument("--scope", choices=SCOPES, default="write")
+    sub.add_parser("relay", help="Deliver answers with the operator's deliver_command, forever")
     key = sub.add_parser("key", help="Manage this machine's viewer key in macOS Keychain")
     key.add_subparsers(dest="action", required=True).add_parser(
         "create", help="Create the key if missing and print its public half"
@@ -112,7 +129,7 @@ def parser():
     password.add_argument("--password-stdin", action="store_true")
     token = commands.add_parser("token")
     token.add_argument("owner")
-    token.add_argument("--scope", choices=["read", "write"], default="write")
+    token.add_argument("--scope", choices=SCOPES, default="write")
     commands.add_parser("gc")
     keys = commands.add_parser("key").add_subparsers(dest="key_action", required=True)
     add = keys.add_parser("add")
@@ -125,7 +142,7 @@ def parser():
     listing.add_argument("--state", choices=["active", "dormant", "archived"])
     listing.add_argument("--offset", type=int, default=0)
     listing.add_argument("--limit", type=int, default=100)
-    for name in ("inspect", "lineage", "revive", "archive", "delete"):
+    for name in ("inspect", "answers", "lineage", "revive", "archive", "delete"):
         command = sub.add_parser(name)
         command.add_argument("artifact")
         if name == "delete":
@@ -143,6 +160,9 @@ def parser():
     publish.add_argument("--entry", default="index.html")
     publish.add_argument("--artifact")
     publish.add_argument("--expected", type=int)
+    publish.add_argument(
+        "--reply-to", help="Session that receives the answers to this package's questions"
+    )
     publish.add_argument("--request-id", default=None, help="Reuse this ID when retrying a publish")
     copy = sub.add_parser("copy")
     copy.add_argument("artifact", help="source ID, optionally followed by @revision")
@@ -178,11 +198,14 @@ def main():
                 or not all(isinstance(part, str) for part in command)
             ):
                 raise ValueError("client.json token_command must be a nonempty argument array")
-            issued = subprocess.run([*command, owner], capture_output=True, text=True, timeout=30)
+            scope = [] if args.scope == "write" else ["--scope", args.scope]
+            issued = subprocess.run(
+                [*command, owner, *scope], capture_output=True, text=True, timeout=30
+            )
             if issued.returncode:
                 raise ValueError(f"Task token issuer failed ({issued.returncode}): {issued.stderr}")
             credentials = json.loads(issued.stdout)
-            if credentials.get("owner") != owner or credentials.get("scope") != "write":
+            if credentials.get("owner") != owner or credentials.get("scope") != args.scope:
                 raise ValueError("Token issuer did not return the requested task owner and scope")
             if not credentials.get("token"):
                 raise ValueError("Task token issuer returned no token")
@@ -214,6 +237,7 @@ def main():
                 port=args.port,
                 proxy_headers=True,
                 forwarded_allow_ips="*",
+                timeout_graceful_shutdown=5,
             )
             return
         if args.command == "admin":
@@ -261,6 +285,11 @@ def main():
         with httpx.Client(
             base_url=url.rstrip("/"), timeout=120, headers={"Authorization": f"Bearer {token}"}
         ) as client:
+            if args.command == "relay":
+                command = client_config().get("deliver_command")
+                if not command:
+                    raise ValueError("Set deliver_command in client.json before running the relay")
+                relay.run(client, command)
             if args.command == "publish":
                 if args.session and args.session.resolve().is_relative_to(args.directory.resolve()):
                     raise ValueError("Keep the task session outside the published directory")
@@ -269,6 +298,8 @@ def main():
                     for key in ("title", "description", "project", "entry", "expected")
                     if getattr(args, key) is not None
                 }
+                if reply_to := args.reply_to or reply_address():
+                    params["reply_to"] = reply_to
                 if args.artifact:
                     params["artifact_id"] = args.artifact
                     if args.expected is None:
@@ -320,8 +351,8 @@ def main():
                     response = client.post(path + "/" + args.command)
                 elif args.command == "delete":
                     response = client.delete(path)
-                elif args.command == "lineage":
-                    response = client.get(path + "/lineage")
+                elif args.command in {"lineage", "answers"}:
+                    response = client.get(path + "/" + args.command)
                 elif args.command == "download":
                     response = client.get(
                         path + "/download",

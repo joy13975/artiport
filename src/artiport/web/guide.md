@@ -33,6 +33,54 @@ Its `artiport` CSS layer allows unlayered custom CSS to override it; `--artiport
 colors. Agents may override, replace, or omit the starter for their own design.
 Using it is optional. Artiport never automatically injects or applies it.
 
+## Ask the user questions
+
+Use this whenever a page asks the user for more than one answer: a ledger, a review,
+a list of decisions. Artiport adds the Send buttons and hands the answers to your
+session as the user's own message. Do not add a copy button, a script for the
+answers, or "paste this into the chat".
+
+Start from the portal's `/questions.html`. It needs `/artifact.css` saved beside it
+as `artiport.css`, or your own stylesheet.
+
+```html
+<form data-artiport-answers>
+  <fieldset data-question="retry-limit">
+    <legend>How often should a failed upload retry?</legend>
+    <p>What the user needs to decide: evidence, images, a table.</p>
+    <label><input type="radio" name="retry-limit" value="3"> 3 times (recommended)</label>
+    <label><input type="radio" name="retry-limit" value="10"> 10 times</label>
+    <label for="retry-limit-notes">Or in your own words</label>
+    <textarea id="retry-limit-notes" name="retry-limit-notes" rows="2"></textarea>
+  </fieldset>
+</form>
+```
+
+- One `<form data-artiport-answers>` around all questions, so that the user can send
+  every answer at once. Other content may stand between the questions.
+- One `<fieldset data-question="ID">` per question, with the whole question in its
+  `<legend>`. Number the questions there if you refer to them by number.
+- Keep an ID for as long as the question stays the same, also across revisions: the
+  user's draft and "Sent" mark follow it. A different question needs a new ID.
+- Offer choices as `radio` (one) or `checkbox` (several), and always a `textarea` for
+  the user's own words. Every field needs a `name`, every choice a `value` and a label.
+- Mark your recommendation in the label. Never select an answer in advance.
+
+`publish` rejects a form that breaks these rules, and warns about answer fields
+outside the form. It also needs to know which session gets the answers. The CLI fills
+that in when the operator configured `address_command`; otherwise pass
+`--reply-to ADDRESS`. A tool that publishes for you, such as an MCP server, runs outside
+your session, so give it your address. Where `agent-msg` is installed, `agent-msg --whoami`
+prints it. A later revision keeps the address unless you publish it from another session.
+
+After publishing, give the user the link and end your turn. The answers arrive by
+themselves, all together or one question at a time, each marked with its question ID.
+A "changed answer" replaces the earlier one. To read all answers again:
+
+```
+artiport answers ARTIFACT
+```
+
 ## Audio and video
 
 Package the media files beside your page. Use native controls for ordinary playback.
@@ -200,7 +248,7 @@ cannot be recovered, but minimal provenance remains.
 
 HTTP: Authorization: Bearer TOKEN. POST /api/artifacts?title=TITLE accepts a raw ZIP
 body; optional query parameters are description, project, entry, artifact_id,
-expected. Set Idempotency-Key for retries. GET /api/artifacts supports q, state,
+expected, reply_to. Set Idempotency-Key for retries. GET /api/artifacts supports q, state,
 offset, limit. GET /api/artifacts/ID returns revisions and canonical URLs.
 POST /api/artifacts/ID/copy accepts {"revision":1,"title":"Adaptation"}.
 GET /api/artifacts/ID/download?revision=1 returns a ZIP for editing a copy.
@@ -208,6 +256,7 @@ GET /api/artifacts/ID/lineage returns ancestors and children.
 POST /api/artifacts/ID/archive compresses and stops serving the owner's artifact.
 POST /api/artifacts/ID/revive restores the owner's dormant/archived artifact.
 DELETE /api/artifacts/ID permanently deletes the owner's artifact payload.
+GET /api/artifacts/ID/answers returns what the user sent from the artifact's questions.
 GET /api/sync?after=CURSOR returns paginated changes for read-only ingestion.
 GET /api/inventory returns current IDs for reconciliation.
 Errors are JSON with an error.code and error.message; non-success must be surfaced.
