@@ -510,14 +510,17 @@ class Store:
             )
         return artifact
 
+    def content_path(self, db, artifact_id, number, path):
+        artifact = self._serving(db, artifact_id)
+        revision = self._revision(db, artifact, number)
+        name = valid_path(path or revision["entry"])
+        if name not in revision["files"]:
+            raise Problem(404, "FILE_NOT_FOUND", "Artifact asset not found")
+        return self.root / revision["location"] / name
+
     def content(self, artifact_id, number, path):
         with self.transaction() as db:
-            artifact = self._serving(db, artifact_id)
-            revision = self._revision(db, artifact, number)
-            name = valid_path(path or revision["entry"])
-            if name not in revision["files"]:
-                raise Problem(404, "FILE_NOT_FOUND", "Artifact asset not found")
-            return (self.root / revision["location"] / name).read_bytes()
+            return self.content_path(db, artifact_id, number, path).read_bytes()
 
     def export_package(self, artifact_id, number=None):
         with self.transaction() as db:

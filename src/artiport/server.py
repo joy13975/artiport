@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import mimetypes
 import secrets
 from contextlib import asynccontextmanager
 from importlib.resources import files
@@ -20,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from artiport.auth import VIEWER_SECONDS, Auth, digest
 from artiport.config import CONTENT_SANDBOX, Settings, content_headers
-from artiport.content import navigation_offset
+from artiport.content import content_type, navigation_offset
 from artiport.store import VIEW_SUFFIX, Problem, Store
 from artiport.viewer_key import CHALLENGE_PATH, VERIFY_PATH
 
@@ -376,7 +375,7 @@ def create_app(settings=None, clock=None):
             "sandbox": CONTENT_SANDBOX,
         }
 
-    @app.get("/v/{token}/{path:path}")
+    @app.api_route("/v/{token}/{path:path}", methods=["GET", "HEAD"])
     def content(token: str, path: str):
         with store.transaction() as db:
             view = db.execute(
@@ -385,11 +384,14 @@ def create_app(settings=None, clock=None):
                 "WHERE v.token=? AND v.expires>? AND s.expires>?",
                 (digest(token), store.clock(), store.clock()),
             ).fetchone()
-        if view is None:
-            raise Problem(401, "VIEW_EXPIRED", "Open the artifact through Artiport again")
-        data = store.content(view["artifact_id"], view["revision"], path)
-        package_url = f"{settings.content_origin}/v/{token}/"
-        media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+            if view is None:
+                raise Problem(401, "VIEW_EXPIRED", "Open the artifact through Artiport again")
+            asset = store.content_path(db, view["artifact_id"], view["revision"], path)
+            media_type = content_type(asset.name)
+            headers = content_headers(f"{settings.content_origin}/v/{token}/")
+            if media_type.startswith(("audio/", "video/")):
+                return FileResponse(asset, media_type=media_type, headers=headers)
+            data = asset.read_bytes()
         if media_type == "text/html":
             insertion = navigation_offset(data)
 
@@ -403,14 +405,8 @@ def create_app(settings=None, clock=None):
                     for offset in range(0, len(part), 65536):
                         yield part[offset : offset + 65536]
 
-            return StreamingResponse(
-                chunks(), media_type=media_type, headers=content_headers(package_url)
-            )
-        return Response(
-            data,
-            media_type=media_type,
-            headers=content_headers(package_url),
-        )
+            return StreamingResponse(chunks(), media_type=media_type, headers=headers)
+        return Response(data, media_type=media_type, headers=headers)
 
     @app.get("/api/artifacts/{artifact_id}/download")
     def download(artifact_id: str, revision: int | None = Query(None, ge=1), who=Depends(identity)):

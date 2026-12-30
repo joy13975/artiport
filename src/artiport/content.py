@@ -1,4 +1,34 @@
+import mimetypes
 import re
+from pathlib import PurePosixPath
+
+# The slim server image and desktop hosts disagree on several browser media types.
+_MEDIA_TYPES = {
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/quicktime",
+    ".mp3": "audio/mpeg",
+    ".mp4": "video/mp4",
+    ".oga": "audio/ogg",
+    ".ogg": "audio/ogg",
+    ".ogv": "video/ogg",
+    ".opus": "audio/ogg",
+    ".vtt": "text/vtt",
+    ".wav": "audio/wav",
+    ".weba": "audio/webm",
+    ".webm": "video/webm",
+}
+
+
+def content_type(path):
+    return (
+        _MEDIA_TYPES.get(PurePosixPath(path).suffix.lower())
+        or mimetypes.guess_type(path)[0]
+        or "application/octet-stream"
+    )
+
 
 _MARKUP = re.compile(rb"<!--|<!|<\?|<[A-Za-z]")
 _COMMENT_END = re.compile(rb"--!?>")

@@ -2,7 +2,6 @@ import asyncio
 import io
 import json
 import logging
-import mimetypes
 import os
 import signal
 import subprocess
@@ -19,6 +18,7 @@ from playwright.async_api import async_playwright
 from starlette.concurrency import run_in_threadpool
 
 from artiport.config import Settings, content_headers
+from artiport.content import content_type
 from artiport.store import Problem
 
 PRINT_LAYOUT = """() => {
@@ -66,7 +66,7 @@ async def render_pdf(package, entry):
             return
         await route.fulfill(
             body=body,
-            content_type=mimetypes.guess_type(path)[0] or "application/octet-stream",
+            content_type=content_type(path),
             headers=content_headers(f"{origin}/"),
         )
 

@@ -21,10 +21,12 @@ def service(tmp_path, renderer):
         yield client, token
 
 
-def upload(client, token, body="<h1>Visible report</h1>", **params):
+def upload(client, token, body="<h1>Visible report</h1>", *, assets=None, **params):
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as archive:
         archive.writestr("index.html", body)
+        for path, data in (assets or {}).items():
+            archive.writestr(path, data)
         archive.writestr("assets/data.json", '{"total":42}')
     return client.post(
         "/api/artifacts",
@@ -108,6 +110,39 @@ def test_private_content_requires_login_and_download_preserves_packaged_files(se
     store.clock = clock
     client.post("/api/auth/logout", headers={"Origin": str(client.base_url).rstrip("/")})
     assert client.get(opened["view_url"]).status_code == 401
+
+
+def test_media_can_be_probed_and_seeked_only_while_the_view_is_valid(service):
+    client, token = service
+    track = b"fLaC012345"
+    clip = b"0123456789"
+    artifact = upload(client, token, assets={"take.FLAC": track, "film.mp4": clip}).json()
+    login(client)
+    headers = {"Origin": str(client.base_url).rstrip("/")}
+    base = client.post(f"/api/artifacts/{artifact['id']}/open", headers=headers).json()[
+        "package_url"
+    ]
+
+    probe = client.get(base + "take.FLAC", headers={"Range": "bytes=0-1"})
+    assert probe.status_code == 206 and probe.content == track[:2]
+    assert probe.headers["content-type"] == "audio/flac"
+    assert probe.headers["content-range"] == "bytes 0-1/10"
+    assert probe.headers["access-control-allow-origin"] == "*"
+    assert client.get(base + "take.FLAC").content == track
+    info = client.head(base + "film.mp4")
+    assert info.status_code == 200 and not info.content
+    assert info.headers["content-type"] == "video/mp4"
+    assert info.headers["accept-ranges"] == "bytes"
+    assert info.headers["content-length"] == "10"
+    for selection in ("7-", "-3"):
+        end = client.get(base + "film.mp4", headers={"Range": f"bytes={selection}"})
+        assert end.status_code == 206 and end.content == clip[-3:]
+        assert end.headers["content-range"] == "bytes 7-9/10"
+    past_end = client.get(base + "film.mp4", headers={"Range": "bytes=10-"})
+    assert past_end.status_code == 416
+    assert past_end.headers["content-range"] == "bytes */10"
+    client.post("/api/auth/logout", headers=headers)
+    assert client.get(base + "film.mp4", headers={"Range": "bytes=0-1"}).status_code == 401
 
 
 def test_readonly_and_cross_task_mutations_are_rejected_but_copy_is_independent(service):
