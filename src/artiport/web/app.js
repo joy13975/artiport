@@ -120,7 +120,7 @@ function answersText(artifact, revision, sending) {
   return [title, ...answers].join('\n\n');
 }
 function showAnswers(artifact, revision, saved, isReadonly, frame) {
-  const bar = $('answers-bar'), dialog = $('answers-dialog'), send = $('send-answers');
+  const bar = $('answers-bar'), send = $('send-answers');
   const draftKey = `artiport-draft:${artifact.id}`, path = `/api/artifacts/${artifact.id}/answers`;
   const drafts = JSON.parse(localStorage.getItem(draftKey) ?? '{}');
   const asked = new Map(), sent = new Map(), restored = new Set();
@@ -129,7 +129,7 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
   const isSent = item => sent.has(item.id) && same(sent.get(item.id).fields, item.fields);
   const isUnsent = item => isAnswered(item) && !isSent(item);
   const tell = message => frame.contentWindow.postMessage(message, '*');
-  let submissions = [], prepared, timer;
+  let submissions = [], sending = [], problem, timer;
   function take(result) {
     if (result.items.length < submissions.length) return; // An older reply that arrived late.
     const unedited = [...asked.values()].filter(item => !isUnsent(item)), known = new Map(sent);
@@ -148,6 +148,7 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
   }
   function delivery() {
     if (isReadonly) return 'Only the signed-in person can answer.';
+    if (problem) return problem.message;
     if (!submissions.length) return '';
     const waiting = submissions.filter(item => !item.delivered);
     if (!waiting.length) return 'Sent. Your agent has it.';
@@ -157,56 +158,51 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
   }
   function draw() {
     const items = [...asked.values()], unsent = items.filter(isUnsent);
+    if (problem && !problem.ids.some(id => isUnsent(asked.get(id)))) problem = undefined;
     bar.hidden = !items.length;
     $('answers-count').textContent = `${items.filter(isAnswered).length} of ${items.length} answered`;
     $('answers-status').textContent = delivery();
-    setText(send, unsent.length > 1 ? `Send all ${unsent.length} answers` : unsent.length ? 'Send 1 answer' : 'Send answers');
-    send.disabled = isReadonly || !unsent.length;
+    $('answers-status').classList.toggle('problem', Boolean(problem));
+    $('view-sent').hidden = !submissions.length;
+    setText(send, sending.length ? 'Sending…' : unsent.length > 1 ? `Send all ${unsent.length} answers` : unsent.length ? 'Send 1 answer' : 'Send answers');
+    send.disabled = isReadonly || !unsent.length || sending.length > 0;
     tell({type:'artiport-states', states:Object.fromEntries(items.map(item => [item.id, {
-      send:isSent(item) ? 'Sent' : sent.has(item.id) ? 'Send the change' : 'Send this answer', canSend:!isReadonly && isUnsent(item),
+      send:sending.includes(item.id) ? 'Sending…' : isSent(item) ? 'Sent' : sent.has(item.id) ? 'Send the change' : 'Send this answer', canSend:!isReadonly && isUnsent(item) && !sending.length,
+      problem:problem?.isBeside && problem.ids.includes(item.id) ? problem.message : '',
       undo:isSent(item) ? '' : sent.has(item.id) ? 'Undo the change' : isAnswered(item) ? 'Clear' : ''}]))});
   }
-  function prepare(ids) {
-    const items = ids.map(id => asked.get(id)).filter(isUnsent);
-    prepared = {ids, items, expected:submissions.length, text:answersText(artifact, revision, items.map(item => ({...item, isChanged:sent.has(item.id)})))};
-    if (!items.length) return false;
-    $('answers-title').textContent = items.length === 1 ? 'Send this answer?' : `Send ${items.length} answers?`;
-    $('answers-text').textContent = prepared.text;
-    return true;
-  }
-  function confirmSending(ids) {
-    if (isReadonly || dialog.open || !prepare(ids)) return;
-    $('answers-error').hidden = true;
-    dialog.showModal();
-    $('cancel-answers').focus();
-  }
-  async function submit() {
-    const {ids, items, expected, text} = prepared;
+  async function post(ids) {
+    const items = ids.map(id => asked.get(id)).filter(isUnsent), expected = submissions.length;
+    if (!items.length) return;
     const answers = items.map(({id, question, choices, notes, fields}) => ({id, question, choices, notes, fields}));
+    const text = answersText(artifact, revision, items.map(item => ({...item, isChanged:sent.has(item.id)})));
     try { take(await api(path, {method:'POST', body:JSON.stringify({revision, expected, text, answers})})); }
     catch (error) {
       if (error.status !== 409) throw error;
       take(await api(path));
-      if (!prepare(ids)) return;
-      if (prepared.text !== text) throw error;
-      await submit();
+      if (submissions.length === expected) throw error;
+      await post(ids);
     }
   }
-  send.onclick = () => confirmSending([...asked.keys()]);
-  $('cancel-answers').onclick = () => dialog.close();
-  $('confirm-answers').onclick = async () => {
-    $('confirm-answers').disabled = true;
+  async function submit(ids, isBeside) {
+    if (isReadonly || sending.length) return;
+    sending = ids;
+    problem = undefined;
+    draw();
     try {
-      await submit();
+      await post(ids);
       saveDrafts();
-      dialog.close();
     } catch (error) {
-      $('answers-error').textContent = error.status ? `Not sent: ${error.message}` : `No reply from Artiport: ${error.message}. Press Send again. Nothing is sent twice.`;
-      $('answers-error').hidden = false;
+      problem = {ids, isBeside, message:error.status ? `Not sent: ${error.message}` : `No reply from Artiport: ${error.message}. Press Send again. Nothing is sent twice.`};
     } finally {
-      $('confirm-answers').disabled = false;
+      sending = [];
       draw();
     }
+  }
+  send.onclick = () => submit([...asked.values()].filter(isUnsent).map(item => item.id), false);
+  $('view-sent').onclick = () => {
+    $('sent-text').textContent = submissions.map(item => item.text).reverse().join('\n\n———\n\n');
+    $('sent-dialog').showModal();
   };
   function saveDrafts() {
     for (const item of asked.values()) {
@@ -226,7 +222,14 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
       if (!isReadonly) saveDrafts();
       draw();
     }
-    if (event.data?.type === 'artiport-send' && asked.has(event.data.id)) confirmSending([event.data.id]);
+    if (event.data?.type === 'artiport-send' && asked.has(event.data.id)) {
+      // Any script in the page can post this message, but only a person can activate the window.
+      if (navigator.userActivation?.isActive) submit([event.data.id], true);
+      else {
+        problem = {ids:[event.data.id], isBeside:true, message:'Not sent: the page asked without your click. To send, use the button at the top.'};
+        draw();
+      }
+    }
     if (event.data?.type === 'artiport-undo' && asked.has(event.data.id)) tell({type:'artiport-fill', fields:{[event.data.id]:sent.get(event.data.id)?.fields ?? {}}});
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && asked.size) refresh(); });
@@ -239,7 +242,7 @@ function showViewer(artifact, revision, view, saved, isReadonly) {
   initialURL.hash = location.hash;
   document.title = artifact.title;
   document.body.className = 'artifact-view';
-  document.body.innerHTML = `<nav class="artifact-band" aria-label="Artiport"><span>Artiport</span><a href="${escapeHTML(selected.details_url)}">Manage artifact</a><details class="dropdown artifact-export"><summary role="button" aria-label="Export artifact">Export <span aria-hidden="true">⌄</span></summary><div class="menu"><button data-export="download">HTML + assets (.zip)</button><button data-export="pdf">PDF (.pdf)</button><p id="export-status" role="status" hidden></p><p id="export-error" role="alert" hidden></p></div></details><button class="band-fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4"/></svg></button><button class="band-dismiss" aria-label="Dismiss Artiport bar" title="Dismiss"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 2 8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.5"/></svg></button></nav><section id="answers-bar" class="answers-bar" aria-label="Your answers" hidden><div><strong id="answers-count"></strong><span id="answers-status" role="status"></span></div><button class="primary" id="send-answers" disabled>Send answers</button></section><p id="viewer-error" class="error" role="alert" hidden></p><iframe class="artifact-frame" title="${escapeHTML(artifact.title)}" allow="fullscreen *" sandbox="${escapeHTML(view.sandbox)}" src="${escapeHTML(initialURL.href)}"></iframe><dialog id="answers-dialog" aria-labelledby="answers-title"><form method="dialog" class="dialog-heading"><h2 id="answers-title"></h2><button class="quiet" aria-label="Close without sending">×</button></form><p>Your agent receives this text as your own message.</p><pre id="answers-text" tabindex="0" aria-labelledby="answers-title"></pre><p id="answers-error" class="error" role="alert" hidden></p><div class="dialog-actions"><button id="cancel-answers">Cancel</button><button id="confirm-answers" class="primary">Send</button></div></dialog>`;
+  document.body.innerHTML = `<nav class="artifact-band" aria-label="Artiport"><span>Artiport</span><a href="${escapeHTML(selected.details_url)}">Manage artifact</a><details class="dropdown artifact-export"><summary role="button" aria-label="Export artifact">Export <span aria-hidden="true">⌄</span></summary><div class="menu"><button data-export="download">HTML + assets (.zip)</button><button data-export="pdf">PDF (.pdf)</button><p id="export-status" role="status" hidden></p><p id="export-error" role="alert" hidden></p></div></details><button class="band-fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4"/></svg></button><button class="band-dismiss" aria-label="Dismiss Artiport bar" title="Dismiss"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m2 2 8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.5"/></svg></button></nav><section id="answers-bar" class="answers-bar" aria-label="Your answers" hidden><div><strong id="answers-count"></strong><span id="answers-status" role="status"></span><button id="view-sent" aria-label="View what was sent" hidden>View</button></div><button class="primary" id="send-answers" disabled>Send answers</button></section><p id="viewer-error" class="error" role="alert" hidden></p><iframe class="artifact-frame" title="${escapeHTML(artifact.title)}" allow="fullscreen *" sandbox="${escapeHTML(view.sandbox)}" src="${escapeHTML(initialURL.href)}"></iframe><dialog id="sent-dialog" aria-labelledby="sent-title"><form method="dialog" class="dialog-heading"><h2 id="sent-title">What you sent</h2><button class="quiet" aria-label="Close">×</button></form><pre id="sent-text" tabindex="0" aria-labelledby="sent-title"></pre></dialog>`;
   document.querySelector('.band-dismiss').onclick = () => document.querySelector('.artifact-band').remove();
   // Sandboxed WebKit ignores the child's AudioSession setter. Choose the music
   // route here before any package script runs. This does not start playback.

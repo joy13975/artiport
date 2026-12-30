@@ -12,12 +12,17 @@ WEB = Path(__file__).parents[1] / "src/artiport/web"
 CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
 
-def ask(portal):
+def ask(portal, script=""):
     package = io.BytesIO()
     with zipfile.ZipFile(package, "w") as archive:
-        archive.writestr("index.html", (WEB / "questions.html").read_bytes())
+        archive.writestr("index.html", (WEB / "questions.html").read_text() + script)
         archive.writestr("artiport.css", (WEB / "artifact.css").read_bytes())
     return portal.publish("asker", package.getvalue(), "Release", reply_to="codex:asker")
+
+
+def launch(playwright, engine):
+    chrome = {"executable_path": str(CHROME)} if engine == "chromium" and CHROME.exists() else {}
+    return getattr(playwright, engine).launch(**chrome)
 
 
 def window(browser, artifact):
@@ -48,14 +53,11 @@ def test_person_answers_the_template_page_one_by_one_and_all_at_once(portal, eng
         ]
 
     with sync_playwright() as playwright:
-        chrome = (
-            {"executable_path": str(CHROME)} if engine == "chromium" and CHROME.exists() else {}
-        )
-        browser = getattr(playwright, engine).launch(**chrome)
+        browser = launch(playwright, engine)
         expect.set_options(timeout=4000)
         page, retry, exports = window(browser, artifact)
         bar = page.get_by_role("region", name="Your answers")
-        send_all = bar.get_by_role("button")
+        send_all = bar.get_by_role("button", name="Send")
         dialog = page.get_by_role("dialog")
         expect(bar).to_contain_text("0 of 2 answered")
         expect(send_all).to_be_disabled()
@@ -74,20 +76,16 @@ def test_person_answers_the_template_page_one_by_one_and_all_at_once(portal, eng
         # Leaving a text field redraws the bar while the button is being pressed.
         notes.fill("Keep 2025\nuntil April")
         send_all.click()
-        shown = dialog.locator("pre").inner_text()
-        page.keyboard.press("Enter")
-        expect(dialog).to_be_hidden()
-        assert received() == []
-        send_all.click()
-        dialog.get_by_role("button", name="Send", exact=True).click()
         expect(bar).to_contain_text("Delivering")
         both = {
             "retry-limit": (["3 times (recommended)"], ""),
             "old-exports": (["2024 (1.2 GB)"], "Keep 2025\nuntil April"),
         }
         assert received() == [both]
-        assert answers.pending()[0]["text"] == shown
         expect(send_all).to_be_disabled()
+        bar.get_by_role("button", name="View what was sent").click()
+        assert dialog.locator("pre").inner_text() == answers.pending()[0]["text"]
+        page.keyboard.press("Escape")
 
         retry.get_by_label("10 times").check()
         retry.get_by_role("button", name="Undo the change").click()
@@ -96,8 +94,7 @@ def test_person_answers_the_template_page_one_by_one_and_all_at_once(portal, eng
         retry.get_by_label("10 times").check()
         exports.get_by_label("2025").check()
         retry.get_by_role("button", name="Send the change").click()
-        dialog.get_by_role("button", name="Send", exact=True).click()
-        expect(dialog).to_be_hidden()
+        expect(retry.get_by_role("button", name="Sent")).to_be_disabled()
         assert received() == [both, {"retry-limit": (["10 times"], "")}]
         for number in (1, 2):
             answers.settle(artifact["id"], number, None)
@@ -121,9 +118,6 @@ def test_a_second_window_and_a_lost_reply_never_repeat_an_answer(portal):
             for item in answers.listing(artifact["id"])["items"]
         ]
 
-    def press(page, name):
-        page.get_by_role("dialog").get_by_role("button", name=name, exact=True).click()
-
     def lose_the_reply(route):
         route.fetch()
         route.abort()
@@ -134,16 +128,14 @@ def test_a_second_window_and_a_lost_reply_never_repeat_an_answer(portal):
         (phone, phone_retry, phone_exports) = window(browser, artifact)
         (mac, mac_retry, mac_exports) = window(browser, artifact)
         phone_send, mac_send = (
-            page.get_by_role("region", name="Your answers").get_by_role("button")
+            page.get_by_role("region", name="Your answers").get_by_role("button", name="Send")
             for page in (phone, mac)
         )
-        dialog = mac.get_by_role("dialog")
         expect(mac_send).to_be_disabled()
 
         phone_retry.get_by_label("3 times").check()
         phone_send.click()
-        press(phone, "Send")
-        expect(phone_send).to_be_disabled()
+        expect(phone_retry.get_by_role("button", name="Sent")).to_be_visible()
         first = [{"retry-limit": ["3 times (recommended)"]}]
         assert received() == first
         assert "old-exports" not in answers.pending()[0]["text"]
@@ -151,26 +143,43 @@ def test_a_second_window_and_a_lost_reply_never_repeat_an_answer(portal):
         mac_retry.get_by_label("3 times").check()
         mac_exports.get_by_label("2024").check()
         mac_send.click()
-        press(mac, "Send")
-        expect(dialog.locator("pre")).not_to_contain_text("retry-limit")
-        assert received() == first
-        press(mac, "Send")
-        expect(dialog).to_be_hidden()
+        expect(mac_exports.get_by_role("button", name="Sent")).to_be_visible()
         second = [*first, {"old-exports": ["2024 (1.2 GB)"]}]
         assert received() == second
 
         mac_retry.get_by_label("10 times").check()
         mac.route("**/answers", lose_the_reply, times=1)
-        mac_send.click()
-        press(mac, "Send")
-        expect(dialog.get_by_role("alert")).to_be_visible()
-        press(mac, "Send")
-        expect(dialog).to_be_hidden()
-        expect(mac_send).to_be_disabled()
+        mac_retry.get_by_role("button", name="Send the change").click()
+        expect(mac_retry.get_by_role("alert")).to_be_visible()
+        mac_retry.get_by_role("button", name="Send the change").click()
+        expect(mac_retry.get_by_role("button", name="Sent")).to_be_visible()
+        expect(mac_retry.get_by_role("alert")).to_be_hidden()
         assert received() == [*second, {"retry-limit": ["10 times"]}]
 
         phone.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         expect(phone_retry.get_by_label("10 times")).to_be_checked()
         expect(phone_exports.get_by_label("2024")).to_be_checked()
         expect(phone_send).to_be_disabled()
+        browser.close()
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_a_page_script_cannot_send_without_a_click(portal, engine):
+    script = """<script>addEventListener("load", () => {
+      document.querySelector("[value='3']").click();
+      parent.postMessage({type:"artiport-send", id:"retry-limit"}, "*");
+      setTimeout(() => new Image().src = "asked", 200);
+    })</script>"""
+    artifact = ask(portal, script)
+    with sync_playwright() as playwright:
+        browser = launch(playwright, engine)
+        page, retry, _ = window(browser, artifact)
+        # A Playwright locator counts as a click, so none may run before the script has asked.
+        page.wait_for_event("request", lambda request: request.url.endswith("/asked"))
+        expect(retry.get_by_label("3 times")).to_be_checked()
+        expect(retry.get_by_role("alert")).to_be_visible()
+        assert Answers(portal).pending() == []
+        retry.get_by_role("button", name="Send this answer").click()
+        expect(retry.get_by_role("button", name="Sent")).to_be_disabled()
+        assert len(Answers(portal).pending()) == 1
         browser.close()

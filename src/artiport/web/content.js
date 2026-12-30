@@ -71,6 +71,9 @@ if (window.parent === window.top && window !== window.top) {
       button.onclick = () => post({type:`artiport-${action}`, id:question.dataset.question});
       row.append(button);
     }
+    const problem = document.createElement('span');
+    problem.role = 'alert';
+    row.append(problem);
     question.append(row);
     return row;
   };
@@ -88,11 +91,12 @@ if (window.parent === window.top && window !== window.top) {
     if (type === 'artiport-states') for (const question of questions()) {
       const state = states[question.dataset.question];
       if (!state) continue;
-      const [send, undo] = controls(question).children;
+      const [send, undo, problem] = controls(question).children;
       setText(send, state.send);
       send.disabled = !state.canSend;
       setText(undo, state.undo);
       undo.style.display = state.undo ? '' : 'none';
+      setText(problem, state.problem);
     }
   });
 }

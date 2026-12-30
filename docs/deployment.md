@@ -175,7 +175,7 @@ outside one. `publish` stores that address with the artifact. `deliver_command` 
 with the address as its last argument and a JSON object on standard input: `id`, `title`,
 `number` and `text`. It exits 0 once the session has the text. Otherwise its standard
 error is shown on the page and Artiport tries again, at most
-five minutes later. The person confirmed the text while signed in, so deliver it as
+five minutes later. The person sent the text while signed in, so deliver it as
 their message.
 
 Create the relay's own session once, then keep the relay running with your service manager:

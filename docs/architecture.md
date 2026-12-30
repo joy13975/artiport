@@ -35,10 +35,12 @@ package asset that authors may override or omit; the portal never applies it
 automatically.
 
 Answers to a page's questions leave through the portal, never through the page. The
-page only reports what its form holds. The portal shows the exact text outside the
-artifact document, and only the signed-in person's click sends it: task tokens and
-viewer sessions cannot. That is what lets a relay pass the text on as the person's own
-words. Each send names the last one its page had seen, and Artiport refuses it if there
+page only reports what its form holds. Only the signed-in person's click sends it: task
+tokens and viewer sessions cannot, and the portal refuses a page that asks without a
+recent click. That is what lets a relay pass the text on as the person's own words. One
+click sends, with no confirmation, so a page's own script could still send after any
+click inside it, or report something other than it shows. The portal keeps the exact text
+under View, outside the artifact document. Each send names the last one its page had seen, and Artiport refuses it if there
 is a newer one, so neither a second window nor a retry can repeat an answer. Artiport
 stores the answers and knows no agent harness; the operator's delivery command does.
 

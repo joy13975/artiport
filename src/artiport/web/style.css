@@ -152,8 +152,11 @@ main{padding:24px 20px 48px}
 .answers-bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:6px 14px;background:var(--pale);border-bottom:1px solid var(--line);font-size:14px}
 .answers-bar>div{display:flex;flex-wrap:wrap;column-gap:12px;min-width:0;overflow-wrap:anywhere}
 .answers-bar #answers-status{color:var(--muted);font-size:13px}
+.answers-bar #answers-status.problem{color:var(--error-ink)}
 .answers-bar button{flex:none}
-#answers-text{max-height:45dvh;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-family:inherit;font-size:14px}
+#view-sent{position:relative;min-height:0;padding:0;border:0;background:none;color:inherit;font-size:13px;text-decoration:underline}
+#view-sent:after{content:"";position:absolute;inset:-14px -12px}
+#sent-text{max-height:60dvh;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-family:inherit;font-size:14px}
 .artifact-band>span{font-weight:650;letter-spacing:-.02em}
 .artifact-band .band-fullscreen,.artifact-band .band-dismiss{display:grid;place-items:center;width:28px;height:28px;min-height:0;padding:0;border:0;background:transparent;color:var(--muted)}
 .artifact-band .band-fullscreen{margin-left:auto}

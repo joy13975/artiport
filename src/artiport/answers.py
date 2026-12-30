@@ -25,7 +25,7 @@ class Answers:
                 raise Problem(
                     409,
                     "ANSWERS_CHANGED",
-                    "Another window sent answers first. Check the updated text, then press Send",
+                    "Another window sent answers first",
                 )
             db.execute(
                 "INSERT INTO submissions(artifact_id,number,revision,text,answers,created,retry_at)"
