@@ -390,6 +390,7 @@ def create_app(settings=None, clock=None):
             media_type = content_type(asset.name)
             headers = content_headers(f"{settings.content_origin}/v/{token}/")
             if media_type.startswith(("audio/", "video/")):
+                headers["Access-Control-Expose-Headers"] = "Accept-Ranges, Content-Range"
                 return FileResponse(asset, media_type=media_type, headers=headers)
             data = asset.read_bytes()
         if media_type == "text/html":

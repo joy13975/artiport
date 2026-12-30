@@ -128,6 +128,8 @@ def test_media_can_be_probed_and_seeked_only_while_the_view_is_valid(service):
     assert probe.headers["content-type"] == "audio/flac"
     assert probe.headers["content-range"] == "bytes 0-1/10"
     assert probe.headers["access-control-allow-origin"] == "*"
+    exposed = probe.headers.get("access-control-expose-headers", "")
+    assert {"content-range", "accept-ranges"} <= {h.strip().lower() for h in exposed.split(",")}
     assert client.get(base + "take.FLAC").content == track
     info = client.head(base + "film.mp4")
     assert info.status_code == 200 and not info.content
