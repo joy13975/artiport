@@ -43,6 +43,11 @@ click inside it, or report something other than it shows. The portal keeps the e
 under View, outside the artifact document. Each send names the last one its page had seen, and Artiport refuses it if there
 is a newer one, so neither a second window nor a retry can repeat an answer. Artiport
 stores the answers and knows no agent harness; the operator's delivery command does.
+Files the person attaches go to Artiport through the portal too, before they are sent,
+and only the person can attach them. A page's script could attach files without a click,
+so the unsent files an artifact may hold are bounded and expire. Artiport serves stored
+files only as downloads, never as content of the portal's origin; the agent saves them
+with the CLI command the message names.
 
 ZIP export returns original files for the selected revision. PDF rendering uses
 a separate service without the portal's data volume or credentials, on an

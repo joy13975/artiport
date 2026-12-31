@@ -35,10 +35,14 @@ if (window.parent === window.top && window !== window.top) {
   // Safari drops a click if the pressed button's text node is replaced before the release.
   const setText = (element, text) => { if (element.textContent !== text) element.textContent = text; };
   const questions = () => [...document.querySelectorAll('form[data-artiport-answers] fieldset[data-question]')];
+  const questionOf = target => target.closest?.('form[data-artiport-answers] fieldset[data-question]');
   const fieldsOf = question => [...question.elements].filter(field =>
     field.name && field.matches('input, select, textarea') && !['hidden', 'button', 'submit', 'reset', 'image', 'file'].includes(field.type));
+  // Files the portal has stored, by question.
+  const attached = {};
   const read = question => {
-    const answer = {id:question.dataset.question, question:clean(question.querySelector('legend')?.textContent), choices:[], notes:'', fields:{}};
+    const id = question.dataset.question;
+    const answer = {id, question:clean(question.querySelector('legend')?.textContent), choices:[], notes:'', fields:{}, files:attached[id] ?? []};
     for (const field of fieldsOf(question)) {
       if (isToggle(field) ? !field.checked : !field.value.trim()) continue;
       (answer.fields[field.name] ??= []).push(field.value);
@@ -49,53 +53,97 @@ if (window.parent === window.top && window !== window.top) {
     return answer;
   };
   const report = loaded => post({type:'artiport-questions', loaded, questions:questions().map(read)});
+  const attach = (question, files) => { if (files.length) post({type:'artiport-attach', id:question.dataset.question, files}); };
   let isFilling = false;
-  const fill = (question, fields) => {
+  const fill = (question, {fields, files}) => {
     for (const field of fieldsOf(question)) {
       const values = fields[field.name] ?? [];
       if (isToggle(field)) field.checked = values.includes(field.value);
       else field.value = values[0] ?? '';
     }
+    attached[question.dataset.question] = files;
+    showFiles(question);
     // The page's own script may show what is chosen.
     question.dispatchEvent(new Event('input', {bubbles:true}));
   };
   const controls = question => {
     const present = question.querySelector('[data-artiport-controls]');
-    if (present) return present;
+    if (present) return present.parts;
+    const box = document.createElement('div');
+    box.dataset.artiportControls = '';
+    const list = document.createElement('ul');
+    Object.assign(list.style, {listStyle:'none', padding:'0', margin:'12px 0 0', display:'flex', flexWrap:'wrap', gap:'8px'});
     const row = document.createElement('div');
-    row.dataset.artiportControls = '';
     Object.assign(row.style, {display:'flex', flexWrap:'wrap', gap:'8px', marginTop:'12px'});
-    for (const action of ['send', 'undo']) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.onclick = () => post({type:`artiport-${action}`, id:question.dataset.question});
-      row.append(button);
-    }
+    const button = onclick => Object.assign(document.createElement('button'), {type:'button', onclick});
+    const ask = action => button(() => post({type:`artiport-${action}`, id:question.dataset.question}));
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.multiple = true;
+    picker.hidden = true;
+    picker.onchange = () => { attach(question, [...picker.files]); picker.value = ''; };
+    const choose = button(() => picker.click());
     const problem = document.createElement('span');
     problem.role = 'alert';
-    row.append(problem);
-    question.append(row);
-    return row;
+    box.parts = {list, send:ask('send'), undo:ask('undo'), choose, problem};
+    row.append(box.parts.send, box.parts.undo, choose, picker, problem);
+    box.append(list, row);
+    question.append(box);
+    return box.parts;
   };
+  function showFiles(question) {
+    const {list} = controls(question), id = question.dataset.question;
+    list.replaceChildren(...(attached[id] ?? []).map((file, index) => {
+      const item = document.createElement('li');
+      Object.assign(item.style, {display:'flex', alignItems:'center', gap:'4px', border:'1px solid currentColor', borderRadius:'6px', padding:'2px 4px 2px 8px'});
+      const remove = Object.assign(document.createElement('button'), {type:'button', textContent:'×', ariaLabel:`Remove ${file.name}`,
+        onclick:() => { attached[id] = attached[id].toSpliced(index, 1); showFiles(question); report(false); }});
+      item.append(file.name, remove);
+      return item;
+    }));
+  }
   document.addEventListener('DOMContentLoaded', () => report(true));
   for (const type of ['input', 'change']) document.addEventListener(type, () => { if (!isFilling && questions().length) report(false); });
+  document.addEventListener('paste', event => {
+    const question = questionOf(event.target), files = [...(event.clipboardData?.files ?? [])];
+    if (!question || !files.length) return;
+    event.preventDefault();
+    attach(question, files);
+  });
+  document.addEventListener('dragover', event => {
+    if (questionOf(event.target) && event.dataTransfer.types.includes('Files')) event.preventDefault();
+  });
+  document.addEventListener('drop', event => {
+    const question = questionOf(event.target);
+    if (!question || !event.dataTransfer.files.length) return;
+    event.preventDefault();
+    attach(question, [...event.dataTransfer.files]);
+  });
   window.addEventListener('message', event => {
     if (event.source !== window.parent) return;
-    const {type, fields, states} = event.data;
+    const {type, answers, states, id, files} = event.data;
     if (type === 'artiport-fill') {
       isFilling = true;
-      for (const question of questions()) if (fields[question.dataset.question]) fill(question, fields[question.dataset.question]);
+      for (const question of questions()) if (answers[question.dataset.question]) fill(question, answers[question.dataset.question]);
       isFilling = false;
+      report(false);
+    }
+    const question = questions().find(item => item.dataset.question === id);
+    if (type === 'artiport-attached' && question) {
+      attached[id] = [...(attached[id] ?? []), ...files];
+      showFiles(question);
       report(false);
     }
     if (type === 'artiport-states') for (const question of questions()) {
       const state = states[question.dataset.question];
       if (!state) continue;
-      const [send, undo, problem] = controls(question).children;
+      const {send, undo, choose, problem} = controls(question);
       setText(send, state.send);
       send.disabled = !state.canSend;
       setText(undo, state.undo);
       undo.style.display = state.undo ? '' : 'none';
+      setText(choose, state.choose);
+      choose.disabled = !state.canChoose;
       setText(problem, state.problem);
     }
   });

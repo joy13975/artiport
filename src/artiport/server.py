@@ -17,7 +17,7 @@ from fastapi.responses import (
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from artiport.answers import MAX_TEXT, Answers
+from artiport.answers import MAX_FILES, MAX_TEXT, Answers
 from artiport.auth import VIEWER_SECONDS, Auth, digest
 from artiport.config import CONTENT_SANDBOX, Settings, content_headers
 from artiport.content import content_type, navigation_offset
@@ -59,12 +59,17 @@ class PinInput(BaseModel):
     pinned: bool
 
 
+class AttachedFile(BaseModel):
+    id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
 class Answer(BaseModel):
     id: str
     question: str
     choices: list[str]
     notes: str
     fields: dict[str, list[str]]
+    files: list[AttachedFile] = Field(max_length=MAX_FILES)
 
 
 class AnswersInput(BaseModel):
@@ -350,6 +355,48 @@ def create_app(settings=None, clock=None):
         arrived, app.state.answered = app.state.answered, asyncio.Event()
         arrived.set()
         return result
+
+    @app.post("/api/artifacts/{artifact_id}/attachments")
+    async def attach(
+        artifact_id: str,
+        request: Request,
+        name: str = Query(min_length=1, max_length=1024),
+        who=Depends(browser),
+    ):
+        limit = settings.max_attachment
+        too_large = Problem(413, "FILE_TOO_LARGE", f"A file can have at most {limit // 2**20} MB")
+        if int(request.headers.get("content-length") or 0) > limit:
+            raise too_large
+        staged = store.root / "staging" / secrets.token_hex(16)
+        try:
+            size = 0
+            with staged.open("xb") as out:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > limit:
+                        raise too_large
+                    out.write(chunk)
+            return await run_in_threadpool(
+                answers.attach,
+                artifact_id,
+                name,
+                request.headers.get("content-type", ""),
+                staged,
+                size,
+            )
+        finally:
+            staged.unlink(missing_ok=True)
+
+    @app.get("/api/artifacts/{artifact_id}/attachments/{file_id}")
+    def attachment(artifact_id: str, file_id: str, who=Depends(identity)):
+        path, name = answers.attachment(artifact_id, file_id)
+        # Never rendered on the portal's origin, whatever the person attached.
+        return FileResponse(
+            path,
+            media_type="application/octet-stream",
+            filename=name,
+            headers={"Content-Security-Policy": "sandbox"},
+        )
 
     @app.get("/api/answers/pending")
     async def pending(wait: float = Query(0, ge=0, le=60), who=Depends(relay)):

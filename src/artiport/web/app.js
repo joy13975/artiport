@@ -114,19 +114,26 @@ async function passkey(register = false) {
 }
 // Safari drops a click if the pressed button's text node is replaced before the release.
 function setText(element, text) { if (element.textContent !== text) element.textContent = text; }
-function answersText(artifact, revision, sending) {
+function fileSize(bytes) {
+  return bytes < 1024 ? `${bytes} bytes` : bytes < 1048576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+}
+function answersText(artifact, revision, number, sending) {
   const title = `${sending.length === 1 ? 'My answer' : `My ${sending.length} answers`} to “${artifact.title}”, revision ${revision}\n${artifact.url}`;
-  const answers = sending.map(item => [`[${item.id}] ${item.question}${item.isChanged ? ' (changed answer)' : ''}`, ...item.choices.map(choice => `→ ${choice}`), item.notes].filter(Boolean).join('\n'));
-  return [title, ...answers].join('\n\n');
+  const answers = sending.map(item => [`[${item.id}] ${item.question}${item.isChanged ? ' (changed answer)' : ''}`, ...item.choices.map(choice => `→ ${choice}`), item.notes,
+    ...item.files.map(file => `📎 ${file.name}, ${fileSize(file.size)}`)].filter(Boolean).join('\n'));
+  const files = sending.some(item => item.files.length) ? [`To save the attached files: artiport attachments ${artifact.id} ${number}`] : [];
+  return [title, ...answers, ...files].join('\n\n');
 }
 function showAnswers(artifact, revision, saved, isReadonly, frame) {
   const bar = $('answers-bar'), send = $('send-answers');
-  const draftKey = `artiport-draft:${artifact.id}`, path = `/api/artifacts/${artifact.id}/answers`;
+  const draftKey = `artiport-drafts:${artifact.id}`, path = `/api/artifacts/${artifact.id}/answers`, filesPath = `/api/artifacts/${artifact.id}/attachments`;
   const drafts = JSON.parse(localStorage.getItem(draftKey) ?? '{}');
-  const asked = new Map(), sent = new Map(), restored = new Set();
-  const same = (left, right) => JSON.stringify(Object.entries(left).sort()) === JSON.stringify(Object.entries(right).sort());
-  const isAnswered = item => Object.keys(item.fields).length > 0;
-  const isSent = item => sent.has(item.id) && same(sent.get(item.id).fields, item.fields);
+  const asked = new Map(), sent = new Map(), restored = new Set(), attaching = new Set(), notAttached = new Map();
+  const valueOf = answer => ({fields:answer?.fields ?? {}, files:answer?.files ?? []});
+  const key = answer => JSON.stringify([Object.entries(valueOf(answer).fields).sort(), valueOf(answer).files.map(file => file.id)]);
+  const same = (left, right) => key(left) === key(right);
+  const isAnswered = item => Object.keys(item.fields).length > 0 || item.files.length > 0;
+  const isSent = item => sent.has(item.id) && same(sent.get(item.id), item);
   const isUnsent = item => isAnswered(item) && !isSent(item);
   const tell = message => frame.contentWindow.postMessage(message, '*');
   let submissions = [], sending = [], problem, timer;
@@ -136,9 +143,9 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
     submissions = result.items;
     for (const submission of submissions) for (const answer of submission.answers) sent.set(answer.id, answer);
     // Without this, a page would offer to send back the answer that another window has replaced.
-    const replaced = unedited.map(item => sent.get(item.id)).filter(answer => answer && !same(answer.fields, known.get(answer.id)?.fields ?? {}));
+    const replaced = unedited.map(item => sent.get(item.id)).filter(answer => answer && !same(answer, known.get(answer.id)));
     for (const answer of replaced) asked.set(answer.id, answer);
-    if (replaced.length) tell({type:'artiport-fill', fields:Object.fromEntries(replaced.map(answer => [answer.id, answer.fields]))});
+    if (replaced.length) tell({type:'artiport-fill', answers:Object.fromEntries(replaced.map(answer => [answer.id, valueOf(answer)]))});
     clearTimeout(timer);
     if (submissions.some(item => !item.delivered) && artifact.reply_to) timer = setTimeout(refresh, submissions.some(item => item.error) ? 10000 : 1000);
   }
@@ -168,14 +175,15 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
     send.disabled = isReadonly || !unsent.length || sending.length > 0;
     tell({type:'artiport-states', states:Object.fromEntries(items.map(item => [item.id, {
       send:sending.includes(item.id) ? 'Sending…' : isSent(item) ? 'Sent' : sent.has(item.id) ? 'Send the change' : 'Send this answer', canSend:!isReadonly && isUnsent(item) && !sending.length,
-      problem:problem?.isBeside && problem.ids.includes(item.id) ? problem.message : '',
+      choose:attaching.has(item.id) ? 'Attaching…' : 'Attach files', canChoose:!isReadonly && !attaching.has(item.id),
+      problem:notAttached.get(item.id) ?? (problem?.isBeside && problem.ids.includes(item.id) ? problem.message : ''),
       undo:isSent(item) ? '' : sent.has(item.id) ? 'Undo the change' : isAnswered(item) ? 'Clear' : ''}]))});
   }
   async function post(ids) {
     const items = ids.map(id => asked.get(id)).filter(isUnsent), expected = submissions.length;
     if (!items.length) return;
-    const answers = items.map(({id, question, choices, notes, fields}) => ({id, question, choices, notes, fields}));
-    const text = answersText(artifact, revision, items.map(item => ({...item, isChanged:sent.has(item.id)})));
+    const answers = items.map(({id, question, choices, notes, fields, files}) => ({id, question, choices, notes, fields, files}));
+    const text = answersText(artifact, revision, expected + 1, items.map(item => ({...item, isChanged:sent.has(item.id)})));
     try { take(await api(path, {method:'POST', body:JSON.stringify({revision, expected, text, answers})})); }
     catch (error) {
       if (error.status !== 409) throw error;
@@ -199,6 +207,25 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
       draw();
     }
   }
+  async function attach(id, files) {
+    attaching.add(id);
+    notAttached.delete(id);
+    draw();
+    const stored = [];
+    try {
+      if (isReadonly) throw new Error('only the signed-in person can attach files');
+      for (const file of files) {
+        stored.push(await api(`${filesPath}?${new URLSearchParams({name:file.name})}`,
+          {method:'POST', body:file, headers:{'Content-Type':file.type}}));
+      }
+    } catch (error) {
+      notAttached.set(id, `Not attached: ${error.message}`);
+    } finally {
+      attaching.delete(id);
+      if (stored.length) tell({type:'artiport-attached', id, files:stored});
+      draw();
+    }
+  }
   send.onclick = () => submit([...asked.values()].filter(isUnsent).map(item => item.id), false);
   $('view-sent').onclick = () => {
     $('sent-text').textContent = submissions.map(item => item.text).reverse().join('\n\n———\n\n');
@@ -206,7 +233,7 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
   };
   function saveDrafts() {
     for (const item of asked.values()) {
-      if (isUnsent(item)) drafts[item.id] = item.fields;
+      if (isUnsent(item)) drafts[item.id] = valueOf(item);
       else delete drafts[item.id];
     }
     localStorage.setItem(draftKey, JSON.stringify(drafts));
@@ -217,8 +244,8 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
       if (event.data.loaded) restored.clear();
       const fresh = event.data.questions.filter(item => !restored.has(item.id));
       for (const item of event.data.questions) { asked.set(item.id, item); restored.add(item.id); }
-      const kept = fresh.filter(item => !isAnswered(item)).map(item => [item.id, drafts[item.id] ?? sent.get(item.id)?.fields]).filter(([, fields]) => fields);
-      if (kept.length) { tell({type:'artiport-fill', fields:Object.fromEntries(kept)}); return; }
+      const kept = fresh.filter(item => !isAnswered(item)).map(item => [item.id, drafts[item.id] ?? sent.get(item.id)]).filter(([, answer]) => answer);
+      if (kept.length) { tell({type:'artiport-fill', answers:Object.fromEntries(kept.map(([id, answer]) => [id, valueOf(answer)]))}); return; }
       if (!isReadonly) saveDrafts();
       draw();
     }
@@ -230,7 +257,9 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
         draw();
       }
     }
-    if (event.data?.type === 'artiport-undo' && asked.has(event.data.id)) tell({type:'artiport-fill', fields:{[event.data.id]:sent.get(event.data.id)?.fields ?? {}}});
+    if (event.data?.type === 'artiport-undo' && asked.has(event.data.id)) tell({type:'artiport-fill', answers:{[event.data.id]:valueOf(sent.get(event.data.id))}});
+    const files = event.data?.files;
+    if (event.data?.type === 'artiport-attach' && asked.has(event.data.id) && !attaching.has(event.data.id) && Array.isArray(files) && files.every(file => file instanceof File)) attach(event.data.id, files);
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && asked.size) refresh(); });
   take(saved);

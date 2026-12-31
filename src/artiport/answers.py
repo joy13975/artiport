@@ -1,8 +1,14 @@
 import json
+import re
+import secrets
+from pathlib import PurePosixPath
 
 from artiport.store import Problem
 
 MAX_TEXT = 65536
+MAX_FILES = 20
+_UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
+_TYPE = re.compile(r"[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*")
 RETRY_SECONDS, MAX_RETRY_SECONDS = 15, 300
 
 
@@ -12,10 +18,60 @@ class Answers:
     def __init__(self, store):
         self.store = store
 
+    def attach(self, artifact_id, name, kind, staged, size):
+        """Keeps a file the person attached to an answer; it reaches the agent once sent."""
+        name = _UNSAFE.sub("_", PurePosixPath(name.replace("\\", "/")).name).strip()[:120]
+        kind = kind.split(";")[0].strip().lower()
+        record = {
+            "id": secrets.token_hex(16),
+            "name": name or "file",
+            "type": kind if _TYPE.fullmatch(kind) else "application/octet-stream",
+            "size": size,
+        }
+        with self.store.transaction() as db:
+            self.store._serving(db, artifact_id)
+            waiting = db.execute(
+                "SELECT coalesce(sum(size),0) FROM attachments WHERE artifact_id=? AND sent=0",
+                (artifact_id,),
+            ).fetchone()[0]
+            limit = self.store.settings.max_unsent
+            if waiting + size > limit:
+                raise Problem(
+                    413,
+                    "TOO_MANY_UNSENT_FILES",
+                    f"Send or remove attached files first; at most {limit // 2**20} MB wait unsent",
+                )
+            db.execute(
+                "INSERT INTO attachments(id,artifact_id,name,type,size,created) "
+                "VALUES (:id,:artifact_id,:name,:type,:size,:created)",
+                {**record, "artifact_id": artifact_id, "created": self.store.clock()},
+            )
+            target = self._path(artifact_id, record["id"])
+            target.parent.mkdir(exist_ok=True)
+            staged.replace(target)
+        return record
+
+    def attachment(self, artifact_id, file_id):
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT name FROM attachments WHERE artifact_id=? AND id=?",
+                (artifact_id, file_id),
+            ).fetchone()
+        if row is None:
+            raise Problem(404, "NOT_FOUND", "Attached file not found")
+        return self._path(artifact_id, file_id), row["name"]
+
+    def _path(self, artifact_id, file_id):
+        return self.store.root / "attachments" / artifact_id / file_id
+
     def submit(self, artifact_id, revision, expected, text, answers):
         with self.store.transaction() as db:
             artifact = self.store._serving(db, artifact_id)
             self.store._revision(db, artifact, revision)
+            for answer in answers:
+                answer["files"] = [
+                    self._sent(db, artifact_id, item["id"]) for item in answer["files"]
+                ]
             now = self.store.clock()
             latest = db.execute(
                 "SELECT coalesce(max(number),0) FROM submissions WHERE artifact_id=?",
@@ -39,6 +95,18 @@ class Answers:
             )
         return self.listing(artifact_id)
 
+    def _sent(self, db, artifact_id, file_id):
+        row = db.execute(
+            "SELECT id,name,type,size FROM attachments WHERE artifact_id=? AND id=?",
+            (artifact_id, file_id),
+        ).fetchone()
+        if row is None:
+            raise Problem(
+                400, "FILE_GONE", "An attached file is gone; remove it and attach it again"
+            )
+        db.execute("UPDATE attachments SET sent=1 WHERE id=?", (file_id,))
+        return dict(row)
+
     def listing(self, artifact_id):
         with self.store.transaction() as db:
             artifact = self.store._artifact(db, artifact_id)
@@ -47,7 +115,11 @@ class Answers:
                 "title": artifact["title"],
                 "reply_to": artifact["reply_to"],
                 "items": [
-                    {**dict(row), "answers": json.loads(row["answers"])}
+                    {
+                        **dict(row),
+                        # Answers sent before attachments existed have no files.
+                        "answers": [{"files": [], **item} for item in json.loads(row["answers"])],
+                    }
                     for row in db.execute(
                         "SELECT number,revision,text,answers,created,delivered,error "
                         "FROM submissions WHERE artifact_id=? ORDER BY number",

@@ -27,8 +27,8 @@ A page that asks the user anything uses the contract's question form ("Ask the u
 questions"). Copy the [question template](../src/artiport/web/questions.html) and the
 [starter stylesheet](../src/artiport/web/artifact.css) (as `artiport.css`) and replace
 the questions. The user sends one answer or all of them from the page, and they reach
-your session as the user's own message. Never build a copy button or ask the user to
-paste answers into the terminal. This also holds when another tool publishes for you.
+your session as the user's own message, with any files or screenshots they attached.
+Never build a copy button or ask the user to paste answers into the terminal. This also holds when another tool publishes for you.
 
 ## Viewing in a browser
 

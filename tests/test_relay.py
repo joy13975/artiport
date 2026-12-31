@@ -67,8 +67,15 @@ def test_relay_hands_answers_to_the_session_that_published_the_questions(portal,
         with httpx.Client(
             base_url=origin, cookies={Auth.cookie: token}, headers={"Origin": origin}
         ) as person:
-            for artifact in (reached, closed):
+            shot = person.post(
+                f"/api/artifacts/{reached}/attachments",
+                params={"name": "shot.png"},
+                content=b"png bytes",
+                headers={"Content-Type": "image/png"},
+            ).json()
+            for artifact, files in ((reached, [shot]), (closed, [])):
                 answer = {"id": "ship", "question": "Ship?", "choices": [], "fields": {}}
+                answer["files"] = files
                 person.post(
                     f"/api/artifacts/{artifact}/answers",
                     json={
@@ -90,3 +97,9 @@ def test_relay_hands_answers_to_the_session_that_published_the_questions(portal,
     assert (results[1]["delivered"], results[1]["error"]) == (None, "That session is not open")
     log = (tmp_path / "deliver.py.log").read_text().splitlines()
     assert [json.loads(line) for line in log] == [["codex:asking-session", "Yes\nnow"]]
+
+    saved = run("task.json", "attachments", reached, "1", "--to", str(tmp_path / "files"))
+    [file] = saved["files"]
+    assert (file["question"], file["name"], file["type"]) == ("ship", "shot.png", "image/png")
+    assert open(file["path"], "rb").read() == b"png bytes"
+    assert run("task.json", "attachments", closed, "1")["files"] == []
