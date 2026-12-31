@@ -83,10 +83,12 @@ if (window.parent === window.top && window !== window.top) {
     picker.hidden = true;
     picker.onchange = () => { attach(question, [...picker.files]); picker.value = ''; };
     const choose = button(() => picker.click());
+    const hint = Object.assign(document.createElement('span'), {textContent:'or drop or paste them here'});
+    Object.assign(hint.style, {alignSelf:'center', opacity:'0.7'});
     const problem = document.createElement('span');
     problem.role = 'alert';
-    box.parts = {list, send:ask('send'), undo:ask('undo'), choose, problem};
-    row.append(box.parts.send, box.parts.undo, choose, picker, problem);
+    box.parts = {list, send:ask('send'), undo:ask('undo'), choose, hint, problem};
+    row.append(box.parts.send, box.parts.undo, choose, hint, picker, problem);
     box.append(list, row);
     question.append(box);
     return box.parts;
@@ -110,10 +112,29 @@ if (window.parent === window.top && window !== window.top) {
     event.preventDefault();
     attach(question, files);
   });
+  const dropStyle = Object.assign(document.createElement('style'), {
+    textContent:'[data-artiport-drop]{outline:2px dashed currentColor;outline-offset:4px}[data-artiport-drop=over]{outline-style:solid}'});
+  let dragEnd;
+  // Marks every question that takes files, the one under the pointer solid; none when `over` is undefined.
+  const showDrop = over => {
+    if (!dropStyle.isConnected) document.head.append(dropStyle);
+    for (const question of questions()) {
+      if (over === undefined || controls(question).choose.disabled) delete question.dataset.artiportDrop;
+      else question.dataset.artiportDrop = question === over ? 'over' : '';
+    }
+  };
   document.addEventListener('dragover', event => {
-    if (questionOf(event.target) && event.dataTransfer.types.includes('Files')) event.preventDefault();
+    if (!event.dataTransfer.types.includes('Files')) return;
+    const question = questionOf(event.target);
+    if (question) event.preventDefault();
+    showDrop(question ?? null);
+    // Browsers repeat dragover at least every 550 ms while a drag stays over the page.
+    clearTimeout(dragEnd);
+    dragEnd = setTimeout(() => showDrop(), 700);
   });
   document.addEventListener('drop', event => {
+    clearTimeout(dragEnd);
+    showDrop();
     const question = questionOf(event.target);
     if (!question || !event.dataTransfer.files.length) return;
     event.preventDefault();
@@ -137,13 +158,14 @@ if (window.parent === window.top && window !== window.top) {
     if (type === 'artiport-states') for (const question of questions()) {
       const state = states[question.dataset.question];
       if (!state) continue;
-      const {send, undo, choose, problem} = controls(question);
+      const {send, undo, choose, hint, problem} = controls(question);
       setText(send, state.send);
       send.disabled = !state.canSend;
       setText(undo, state.undo);
       undo.style.display = state.undo ? '' : 'none';
       setText(choose, state.choose);
       choose.disabled = !state.canChoose;
+      hint.hidden = !state.canChoose;
       setText(problem, state.problem);
     }
   });

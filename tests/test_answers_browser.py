@@ -229,3 +229,32 @@ def test_person_attaches_files_and_pastes_an_image_into_an_answer(portal, engine
         assert files == {"retry-limit": ["log.txt"], "old-exports": ["image.png"]}
         assert "image.png" in sent["text"] and f"{artifact['id']} 1" in sent["text"]
         browser.close()
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_dragging_files_over_the_page_shows_where_they_can_be_dropped(portal, engine):
+    drag = """(notes, type) => { const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['41 of 44'], 'log.txt'));
+      notes.dispatchEvent(new DragEvent(type, {dataTransfer, bubbles: true, cancelable: true}));
+    }"""
+    with sync_playwright() as playwright:
+        browser = launch(playwright, engine)
+        page, retry, exports = window(browser, ask(portal))
+        notes = exports.get_by_label("Or in your own words")
+        expect(exports.get_by_role("button", name="Attach files")).to_be_visible()
+
+        def outlines():
+            return [
+                group.evaluate("g => getComputedStyle(g).outlineStyle")
+                for group in (exports, retry)
+            ]
+
+        notes.evaluate(drag, "dragover")
+        assert outlines() == ["solid", "dashed"]
+        notes.evaluate(drag, "drop")
+        expect(exports.get_by_role("listitem")).to_have_count(1)
+        assert outlines() == ["none", "none"]
+        notes.evaluate(drag, "dragover")
+        page.wait_for_timeout(1000)
+        assert outlines() == ["none", "none"]
+        browser.close()
