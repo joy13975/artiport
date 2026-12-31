@@ -5,7 +5,7 @@ FORM = "data-artiport-answers"
 QUESTION = "data-question"
 _QUESTION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _TOGGLES = {"radio", "checkbox"}
-_NOT_ANSWERS = {"hidden", "button", "submit", "reset", "image", "file"}
+_NOT_ANSWERS = {"hidden", "button", "submit", "reset", "image"}
 
 
 class QuestionForms(HTMLParser):
@@ -64,6 +64,13 @@ class QuestionForms(HTMLParser):
     def _field(self, tag, attributes):
         kind = attributes.get("type", "text").lower() if tag == "input" else tag
         if kind in _NOT_ANSWERS:
+            return
+        if kind == "file":
+            if self.question:
+                self.problem(
+                    f"question {self.question['id']!r} has a file field; Artiport lets "
+                    "the user attach files to every answer"
+                )
             return
         if not self.question:
             self.stray += (kind in _TOGGLES or kind == "textarea") and "readonly" not in attributes

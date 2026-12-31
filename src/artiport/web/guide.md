@@ -83,6 +83,14 @@ answers again:
 artiport answers ARTIFACT
 ```
 
+Artiport lets the user attach files to any answer, or paste or drop images into it;
+do not add file fields. Each file arrives as a 📎 line under its answer, and the
+message ends with the command that saves them. It prints each file's `path`:
+
+```
+artiport attachments ARTIFACT NUMBER [--to FOLDER]
+```
+
 ## Audio and video
 
 Package the media files beside your page. Use native controls for ordinary playback.

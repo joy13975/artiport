@@ -187,11 +187,15 @@ artiport --session ~/.config/artiport/relay.json relay
 
 A relay token can read artifacts and deliver answers. It cannot publish or answer.
 
+A person can attach files of up to 25 MB to an answer. Up to 200 MB per artifact may
+wait unsent; Artiport deletes unsent files after 7 days, and sent ones with the artifact.
+
 ## Storage format
 
 `catalog.sqlite` is the transactional catalog. `manifests/ID.json` describes every
 revision, its original file hashes and relative payload path, plus its archive
-path and parent revision. The catalog alone holds the answers people sent. `payloads/ID/SNAPSHOT/` contains original files;
+path and parent revision. The catalog alone holds the answers people sent;
+`attachments/ID/FILE` holds the files attached to them. `payloads/ID/SNAPSHOT/` contains original files;
 `archives/ID.tar.zst` contains all the artifact's snapshots after archival.
 Manifests declare `schema_version`. Payload formats do not depend on the Python
 object model. Future instance-export tooling can copy original bytes without running old

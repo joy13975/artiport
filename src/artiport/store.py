@@ -23,6 +23,7 @@ from artiport.questions import QuestionForms
 VIEW_SUFFIX = "/open"
 HUMAN_OWNER = "human"
 SCOPES = ("write", "read", "relay")
+UNSENT_ATTACHMENT_DAYS = 7
 
 
 class Problem(Exception):
@@ -73,7 +74,7 @@ class Store:
     def __init__(self, settings: Settings, clock=time.time):
         self.settings, self.clock = settings, clock
         self.root = settings.data.resolve()
-        for name in ("payloads", "archives", "staging", "manifests"):
+        for name in ("payloads", "archives", "staging", "manifests", "attachments"):
             (self.root / name).mkdir(parents=True, exist_ok=True)
         with self.transaction() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -113,6 +114,11 @@ class Store:
                     created REAL NOT NULL, delivered REAL, error TEXT,
                     attempts INTEGER NOT NULL DEFAULT 0, retry_at REAL NOT NULL,
                     PRIMARY KEY (artifact_id, number)
+                );
+                CREATE TABLE IF NOT EXISTS attachments (
+                    id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL REFERENCES artifacts(id),
+                    name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL,
+                    created REAL NOT NULL, sent INTEGER NOT NULL DEFAULT 0
                 );
                 PRAGMA user_version = 1;
             """)
@@ -180,6 +186,16 @@ class Store:
         for path in (self.root / "manifests").iterdir():
             if path.suffix != ".json" or path.stem not in artifacts:
                 path.unlink()
+        attached = {
+            f"{row['artifact_id']}/{row['id']}"
+            for row in db.execute("SELECT artifact_id,id FROM attachments")
+        }
+        for folder in (self.root / "attachments").iterdir():
+            for path in folder.iterdir():
+                if f"{folder.name}/{path.name}" not in attached:
+                    path.unlink()
+            if not any(folder.iterdir()):
+                folder.rmdir()
         for artifact_id in artifacts:
             self._manifest(db, artifact_id)
 
@@ -686,6 +702,7 @@ class Store:
                 (artifact_id,),
             )
             db.execute("DELETE FROM submissions WHERE artifact_id=?", (artifact_id,))
+            db.execute("DELETE FROM attachments WHERE artifact_id=?", (artifact_id,))
         db.execute("UPDATE artifacts SET state=? WHERE id=?", (state, artifact_id))
         self._event(db, artifact_id)
         self._manifest(db, artifact_id)
@@ -727,6 +744,10 @@ class Store:
                 artifact_id = artifact["id"]
                 self._transition(db, artifact_id, state)
                 changes.append({"id": artifact_id, "state": state})
+            db.execute(
+                "DELETE FROM attachments WHERE sent=0 AND created<?",
+                (self.clock() - UNSENT_ATTACHMENT_DAYS * 86400,),
+            )
         with self.transaction() as db:
             self._reconcile(db)
         return changes

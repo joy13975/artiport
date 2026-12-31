@@ -23,7 +23,7 @@ def form(*ids):
 
 @pytest.fixture
 def service(tmp_path):
-    app = create_app(Settings(tmp_path))
+    app = create_app(Settings(tmp_path, max_attachment=1000))
     app.state.auth.initialize(PASSWORD)
     store = app.state.store
     store.now = 1000.0
@@ -56,13 +56,14 @@ def sign_in(client):
     return origin
 
 
-def submit(client, headers, artifact, text, expected=0):
+def submit(client, headers, artifact, text, expected=0, files=()):
     answer = {
         "id": "api",
         "question": "Ship api?",
         "choices": ["Yes, ship it"],
         "notes": "",
         "fields": {"api": ["yes"]},
+        "files": [{"id": item} for item in files],
     }
     return client.post(
         f"/api/artifacts/{artifact}/answers",
@@ -164,6 +165,7 @@ def test_revision_keeps_the_address_while_a_copy_and_deletion_drop_it(service):
         form("api").replace(' value="yes"', ""),
         form("api").replace(' name="api-notes"', ""),
         form("api").replace(' value="yes"', ' value="yes" checked'),
+        form("api").replace("<textarea", '<input type="file" name="shot"><textarea'),
         '<form data-artiport-answers><fieldset data-question="api"><legend>Ship?</legend>'
         "</fieldset></form>",
     ],
@@ -182,3 +184,64 @@ def test_questions_need_an_address_and_stray_answer_fields_are_reported(service)
     assert "warnings" not in publish(client, write, form("api"), reply_to="codex:one").json()
     mock = '<textarea name="own"></textarea><input type="search" name="q">'
     assert len(publish(client, write, mock).json()["warnings"]) == 1
+
+
+def attach(client, headers, artifact, name, body, kind="image/png"):
+    return client.post(
+        f"/api/artifacts/{artifact}/attachments",
+        params={"name": name},
+        content=body,
+        headers={**headers, "Content-Type": kind},
+    )
+
+
+def test_files_go_with_the_answer_and_only_the_person_can_attach_them(service):
+    client, tokens = service
+    artifact = publish(client, tokens["write"], form("api"), reply_to="codex:one").json()["id"]
+    for headers in tokens.values():
+        assert attach(client, headers, artifact, "shot.png", b"png").status_code == 401
+    human = sign_in(client)
+    shot = attach(client, human, artifact, "../../shot\n.png", b"png").json()
+    assert {key: shot[key] for key in ("name", "type", "size")} == {
+        "name": "shot_.png",
+        "type": "image/png",
+        "size": 3,
+    }
+    assert attach(client, human, artifact, "big.bin", b"x" * 1001).status_code == 413
+    assert submit(client, human, artifact, "Yes", files=["0" * 32]).status_code == 400
+    assert submit(client, human, artifact, "Yes", files=[shot["id"]]).status_code == 200
+
+    listed = client.get(f"/api/artifacts/{artifact}/answers", headers=tokens["read"]).json()
+    assert listed["items"][0]["answers"][0]["files"] == [shot]
+    saved = client.get(
+        f"/api/artifacts/{artifact}/attachments/{shot['id']}", headers=tokens["read"]
+    )
+    assert saved.content == b"png"
+    assert saved.headers["content-type"] == "application/octet-stream"
+    assert saved.headers["content-disposition"].startswith("attachment")
+    other = publish(client, tokens["write"], form("api"), reply_to="codex:two").json()["id"]
+    assert submit(client, human, other, "Yes", files=[shot["id"]]).status_code == 400
+    # A page script can attach files without a click, so what waits unsent is bounded.
+    for _ in range(8):
+        assert attach(client, human, artifact, "part", b"x" * 1000).status_code == 200
+    assert attach(client, human, artifact, "part", b"x").status_code == 413
+
+
+def test_unsent_files_expire_and_deleting_the_artifact_removes_every_file(service):
+    client, tokens = service
+    store = client.app.state.store
+    artifact = publish(client, tokens["write"], form("api"), reply_to="codex:one").json()["id"]
+    human = sign_in(client)
+    sent, unsent = (attach(client, human, artifact, name, b"png").json() for name in "ab")
+    submit(client, human, artifact, "Yes", files=[sent["id"]])
+    store.now += 8 * 86400
+    store.open(artifact)
+    store.gc()
+    path = f"/api/artifacts/{artifact}/attachments/"
+    assert client.get(path + sent["id"], headers=tokens["read"]).status_code == 200
+    assert client.get(path + unsent["id"], headers=tokens["read"]).status_code == 404
+    human = sign_in(client)
+    assert submit(client, human, artifact, "B", 1, files=[unsent["id"]]).status_code == 400
+    client.delete(f"/api/artifacts/{artifact}", headers=tokens["write"])
+    assert client.get(path + sent["id"], headers=tokens["read"]).status_code == 404
+    assert not any((store.root / "attachments").iterdir())

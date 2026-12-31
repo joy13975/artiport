@@ -6,6 +6,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 import uuid
 import zipfile
 from pathlib import Path
@@ -64,6 +65,25 @@ def reply_address():
         print(asked.stderr.strip(), file=sys.stderr)
         return None
     return asked.stdout.strip()
+
+
+def save_attachments(client, artifact, number, folder):
+    response = client.get(f"/api/artifacts/{artifact}/answers")
+    response.raise_for_status()
+    sent = [item for item in response.json()["items"] if item["number"] == number]
+    if not sent:
+        raise ValueError(f"Artifact {artifact} has no answers #{number}")
+    folder = folder or Path(tempfile.gettempdir()) / "artiport" / artifact / str(number)
+    saved = []
+    for answer in sent[0]["answers"]:
+        for file in answer["files"]:
+            download = client.get(f"/api/artifacts/{artifact}/attachments/{file['id']}")
+            download.raise_for_status()
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"{file['id'][:8]}-{file['name']}"
+            path.write_bytes(download.content)
+            saved.append({"question": answer["id"], **file, "path": str(path.resolve())})
+    return {"files": saved}
 
 
 def browse(url, artifact):
@@ -152,6 +172,12 @@ def parser():
                 required=True,
                 help="Confirm permanent deletion of all revisions",
             )
+    attachments = sub.add_parser(
+        "attachments", help="Save the files attached to one message of answers"
+    )
+    attachments.add_argument("artifact")
+    attachments.add_argument("number", type=int, help="The answers' number, as in their message")
+    attachments.add_argument("--to", type=Path, help="Folder (default: a temporary folder)")
     publish = sub.add_parser("publish")
     publish.add_argument("directory", type=Path)
     publish.add_argument("--title", required=True)
@@ -290,6 +316,10 @@ def main():
                 if not command:
                     raise ValueError("Set deliver_command in client.json before running the relay")
                 relay.run(client, command)
+            if args.command == "attachments":
+                saved = save_attachments(client, args.artifact, args.number, args.to)
+                print(json.dumps(saved, ensure_ascii=False))
+                return
             if args.command == "publish":
                 if args.session and args.session.resolve().is_relative_to(args.directory.resolve()):
                     raise ValueError("Keep the task session outside the published directory")
