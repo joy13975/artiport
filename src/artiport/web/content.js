@@ -34,12 +34,11 @@ if (window.parent === window.top && window !== window.top) {
   const clean = text => (text ?? '').replace(/\s+/g, ' ').trim();
   // Safari drops a click if the pressed button's text node is replaced before the release.
   const setText = (element, text) => { if (element.textContent !== text) element.textContent = text; };
-  const size = bytes => bytes < 1024 ? `${bytes} bytes` : bytes < 1048576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
   const questions = () => [...document.querySelectorAll('form[data-artiport-answers] fieldset[data-question]')];
   const questionOf = target => target.closest?.('form[data-artiport-answers] fieldset[data-question]');
   const fieldsOf = question => [...question.elements].filter(field =>
     field.name && field.matches('input, select, textarea') && !['hidden', 'button', 'submit', 'reset', 'image', 'file'].includes(field.type));
-  // Files the portal has stored for each question, as {id, name, type, size}.
+  // Files the portal has stored, by question.
   const attached = {};
   const read = question => {
     const id = question.dataset.question;
@@ -99,7 +98,7 @@ if (window.parent === window.top && window !== window.top) {
       Object.assign(item.style, {display:'flex', alignItems:'center', gap:'4px', border:'1px solid currentColor', borderRadius:'6px', padding:'2px 4px 2px 8px'});
       const remove = Object.assign(document.createElement('button'), {type:'button', textContent:'×', ariaLabel:`Remove ${file.name}`,
         onclick:() => { attached[id] = attached[id].toSpliced(index, 1); showFiles(question); report(false); }});
-      item.append(`${file.name}, ${size(file.size)}`, remove);
+      item.append(file.name, remove);
       return item;
     }));
   }

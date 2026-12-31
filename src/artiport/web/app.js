@@ -215,8 +215,8 @@ function showAnswers(artifact, revision, saved, isReadonly, frame) {
     try {
       if (isReadonly) throw new Error('only the signed-in person can attach files');
       for (const file of files) {
-        stored.push(await api(`${filesPath}?${new URLSearchParams({name:file.name || 'file'})}`,
-          {method:'POST', body:file, headers:{'Content-Type':file.type || 'application/octet-stream'}}));
+        stored.push(await api(`${filesPath}?${new URLSearchParams({name:file.name})}`,
+          {method:'POST', body:file, headers:{'Content-Type':file.type}}));
       }
     } catch (error) {
       notAttached.set(id, `Not attached: ${error.message}`);

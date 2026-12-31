@@ -49,6 +49,8 @@ class Settings:
     max_expanded: int = 256 * 1024 * 1024
     max_files: int = 2000
     max_attachment: int = 25 * 1024 * 1024
+    # A page script can attach files without the person's click.
+    max_unsent: int = 200 * 1024 * 1024
     dormant_days: int = 7
     archive_days: int = 30
     delete_days: int = 180

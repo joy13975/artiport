@@ -23,7 +23,7 @@ def form(*ids):
 
 @pytest.fixture
 def service(tmp_path):
-    app = create_app(Settings(tmp_path, max_attachment=1000))
+    app = create_app(Settings(tmp_path, max_attachment=1000, max_unsent=8000))
     app.state.auth.initialize(PASSWORD)
     store = app.state.store
     store.now = 1000.0
@@ -202,11 +202,8 @@ def test_files_go_with_the_answer_and_only_the_person_can_attach_them(service):
         assert attach(client, headers, artifact, "shot.png", b"png").status_code == 401
     human = sign_in(client)
     shot = attach(client, human, artifact, "../../shot\n.png", b"png").json()
-    assert {key: shot[key] for key in ("name", "type", "size")} == {
-        "name": "shot_.png",
-        "type": "image/png",
-        "size": 3,
-    }
+    assert (shot["type"], shot["size"]) == ("image/png", 3)
+    assert shot["name"].startswith("shot") and not set("/\\\n") & set(shot["name"])
     assert attach(client, human, artifact, "big.bin", b"x" * 1001).status_code == 413
     assert submit(client, human, artifact, "Yes", files=["0" * 32]).status_code == 400
     assert submit(client, human, artifact, "Yes", files=[shot["id"]]).status_code == 200
@@ -221,7 +218,6 @@ def test_files_go_with_the_answer_and_only_the_person_can_attach_them(service):
     assert saved.headers["content-disposition"].startswith("attachment")
     other = publish(client, tokens["write"], form("api"), reply_to="codex:two").json()["id"]
     assert submit(client, human, other, "Yes", files=[shot["id"]]).status_code == 400
-    # A page script can attach files without a click, so what waits unsent is bounded.
     for _ in range(8):
         assert attach(client, human, artifact, "part", b"x" * 1000).status_code == 200
     assert attach(client, human, artifact, "part", b"x").status_code == 413

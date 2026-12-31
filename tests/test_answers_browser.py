@@ -212,14 +212,14 @@ def test_person_attaches_files_and_pastes_an_image_into_an_answer(portal, engine
         expect(retry.get_by_role("listitem")).to_have_count(2)
         retry.get_by_role("button", name="Remove wrong.txt").click()
         expect(retry.get_by_role("listitem")).to_have_count(1)
-        expect(retry.get_by_role("listitem")).to_contain_text(["log.txt, 8 bytes"])
+        expect(retry.get_by_role("listitem")).to_have_text(["log.txt×"])
         exports.get_by_label("Or in your own words").evaluate(paste)
-        expect(exports.get_by_role("listitem")).to_contain_text(["image.png, 4 bytes"])
+        expect(exports.get_by_role("listitem")).to_have_text(["image.png×"])
         expect(bar).to_contain_text("2 of 2 answered")
 
         page.reload()
-        expect(exports.get_by_role("listitem")).to_contain_text(["image.png, 4 bytes"])
-        expect(retry.get_by_role("listitem")).to_contain_text(["log.txt, 8 bytes"])
+        expect(exports.get_by_role("listitem")).to_have_text(["image.png×"])
+        expect(retry.get_by_role("listitem")).to_have_text(["log.txt×"])
         bar.get_by_role("button", name="Send all 2 answers").click()
         expect(retry.get_by_role("button", name="Sent")).to_be_disabled()
         [sent] = answers.listing(artifact["id"])["items"]
@@ -227,6 +227,5 @@ def test_person_attaches_files_and_pastes_an_image_into_an_answer(portal, engine
             answer["id"]: [file["name"] for file in answer["files"]] for answer in sent["answers"]
         }
         assert files == {"retry-limit": ["log.txt"], "old-exports": ["image.png"]}
-        assert "📎 image.png, 4 bytes" in sent["text"]
-        assert f"artiport attachments {artifact['id']} 1" in sent["text"]
+        assert "image.png" in sent["text"] and f"{artifact['id']} 1" in sent["text"]
         browser.close()

@@ -7,8 +7,6 @@ from artiport.store import Problem
 
 MAX_TEXT = 65536
 MAX_FILES = 20
-# A page script can attach files without the person's click, so what waits unsent is bounded.
-UNSENT_ATTACHMENTS = 8
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
 _TYPE = re.compile(r"[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*")
 RETRY_SECONDS, MAX_RETRY_SECONDS = 15, 300
@@ -36,7 +34,7 @@ class Answers:
                 "SELECT coalesce(sum(size),0) FROM attachments WHERE artifact_id=? AND sent=0",
                 (artifact_id,),
             ).fetchone()[0]
-            limit = UNSENT_ATTACHMENTS * self.store.settings.max_attachment
+            limit = self.store.settings.max_unsent
             if waiting + size > limit:
                 raise Problem(
                     413,
@@ -48,7 +46,7 @@ class Answers:
                 "VALUES (:id,:artifact_id,:name,:type,:size,:created)",
                 {**record, "artifact_id": artifact_id, "created": self.store.clock()},
             )
-            target = self.store.root / "attachments" / artifact_id / record["id"]
+            target = self._path(artifact_id, record["id"])
             target.parent.mkdir(exist_ok=True)
             staged.replace(target)
         return record
@@ -61,7 +59,10 @@ class Answers:
             ).fetchone()
         if row is None:
             raise Problem(404, "NOT_FOUND", "Attached file not found")
-        return self.store.root / "attachments" / artifact_id / file_id, row["name"]
+        return self._path(artifact_id, file_id), row["name"]
+
+    def _path(self, artifact_id, file_id):
+        return self.store.root / "attachments" / artifact_id / file_id
 
     def submit(self, artifact_id, revision, expected, text, answers):
         with self.store.transaction() as db:
