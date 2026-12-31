@@ -42,6 +42,17 @@ def client_config():
     return json.loads(path.read_text())
 
 
+def operator_command(config, name):
+    command = config[name]
+    if (
+        not isinstance(command, list)
+        or not command
+        or not all(isinstance(part, str) for part in command)
+    ):
+        raise ValueError(f"client.json {name} must be a nonempty argument array")
+    return command
+
+
 def viewer_url(args):
     if args.session:
         url = json.loads(args.session.read_text())["url"]
@@ -65,6 +76,32 @@ def reply_address():
         print(asked.stderr.strip(), file=sys.stderr)
         return None
     return asked.stdout.strip()
+
+
+def check(directory, metadata):
+    """Let the operator's check_command, if there is one, refuse a package before its upload."""
+    try:
+        config = client_config()
+    except FileNotFoundError:
+        return
+    if "check_command" not in config:
+        return
+    command = operator_command(config, "check_command")
+    try:
+        checked = subprocess.run(
+            [*command, directory.resolve()],
+            input=json.dumps(metadata),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f"Nothing was published: check_command did not run: {error}") from error
+    if checked.returncode:
+        raise ValueError(
+            checked.stderr.strip()
+            or f"Nothing was published: check_command exited {checked.returncode} and said nothing"
+        )
 
 
 def save_attachments(client, artifact, number, folder):
@@ -217,13 +254,7 @@ def main():
             url = config["url"]
             validate_origin(url)
             owner = f"{args.name}-{uuid.uuid4().hex}"
-            command = config["token_command"]
-            if (
-                not isinstance(command, list)
-                or not command
-                or not all(isinstance(part, str) for part in command)
-            ):
-                raise ValueError("client.json token_command must be a nonempty argument array")
+            command = operator_command(config, "token_command")
             scope = [] if args.scope == "write" else ["--scope", args.scope]
             issued = subprocess.run(
                 [*command, owner, *scope], capture_output=True, text=True, timeout=30
@@ -334,6 +365,7 @@ def main():
                     params["artifact_id"] = args.artifact
                     if args.expected is None:
                         raise ValueError("Updating requires --expected from artiport inspect")
+                check(args.directory, params)
                 response = client.post(
                     "/api/artifacts",
                     params=params,

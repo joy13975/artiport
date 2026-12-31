@@ -151,6 +151,32 @@ def test_task_sessions_publish_revise_and_copy_without_exposing_credentials(tmp_
                     "1",
                 )
                 assert revised["latest"] == 2
+                check = tmp_path / "check.py"
+                check.write_text(
+                    "import json, pathlib, sys\n"
+                    "page = pathlib.Path(sys.argv[1], 'index.html').read_text()\n"
+                    "project = json.load(sys.stdin)['project']\n"
+                    "sys.exit('Not reviewed' if project == 'held' and 'ok' not in page else 0)\n"
+                )
+                configured = json.loads(valid_config)
+                revision = ("--artifact", item["id"], "--expected", "2", "--project", "held")
+                publish = ("publish", str(directory), "--title", "Checked report")
+
+                def configure(command):
+                    config.write_text(json.dumps(configured | {"check_command": command}))
+
+                configure([sys.executable, str(check)])
+                for args in (("--project", "held"), revision):
+                    assert run(first, *publish, *args, succeeds=False)["error"] == "Not reviewed"
+                assert run(first, "inspect", item["id"])["latest"] == 2
+                assert run(first, *publish)["latest"] == 1
+                html.write_text("<h1>Revised report</h1>ok")
+                assert run(first, *publish, *revision)["latest"] == 3
+                silent = [sys.executable, "-c", "raise SystemExit(3)"]
+                for broken in ([str(tmp_path / "gone")], silent, "check.py", []):
+                    configure(broken)
+                    assert "check_command" in run(first, *publish, succeeds=False)["error"]
+                config.write_text(valid_config)
                 for reference in (item["id"] + "@1@typo", item["id"] + "@0", item["id"] + "@"):
                     assert "error" in run(second, "copy", reference, succeeds=False)
                     rejected_output = tmp_path / "rejected.zip"

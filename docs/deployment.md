@@ -157,6 +157,25 @@ replace it; the server never injects it. The agent guide describes its use.
 Artifact delivery includes both a clickable link and the full copyable URL for
 remote clients that cannot open Markdown hyperlinks.
 
+## Check a package before it is published (optional)
+
+If some pages need a review of your own before anybody sees them, name the check in
+`client.json`:
+
+```json
+{
+  "check_command": ["/ABSOLUTE/PATH/check-page"]
+}
+```
+
+`artiport publish` runs it before every upload, for new artifacts and revisions, with the
+package directory as its last argument and a JSON object on standard input: `title`,
+`description`, `project` and `entry`, for a revision also `artifact_id` and `expected`.
+If it exits 0, the package is uploaded. Otherwise nothing is, and `publish` fails with
+its standard error. A check that is missing, crashes or takes over a minute also stops
+the upload, so let it pass quickly whatever it does not know. It guards the CLI on this
+machine; the HTTP API does not run it.
+
 ## Send answers back to agents (optional)
 
 A page can [ask the user questions](../src/artiport/web/guide.md#ask-the-user-questions).
