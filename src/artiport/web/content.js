@@ -115,7 +115,6 @@ if (window.parent === window.top && window !== window.top) {
   const dropStyle = Object.assign(document.createElement('style'), {
     textContent:'[data-artiport-drop]{outline:2px dashed currentColor;outline-offset:4px}[data-artiport-drop=over]{outline-style:solid}'});
   let dragEnd;
-  // Marks every question that takes files, the one under the pointer solid; none when `over` is undefined.
   const showDrop = over => {
     if (!dropStyle.isConnected) document.head.append(dropStyle);
     for (const question of questions()) {
